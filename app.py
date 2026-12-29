@@ -211,7 +211,7 @@ if ready:
         pen_col1, pen_col2 = st.columns(2)
         with pen_col1:
             misses = st.number_input(
-                f"❌ Misses (-10 pts each)",
+                "❌ Misses (-10 pts each)",
                 min_value=0,
                 value=auto_misses,
                 step=1,
@@ -255,3 +255,23 @@ if ready:
             if not clean_target:
                 st.button(
                     "➡️ Next String (Keep Holes)",
+on_click=promote_after_to_before,
+args=(after_bytes,),
+use_container_width=True
+)
+with btn_col2:
+st.button(
+"🔄 Clear & Start Fresh",
+on_click=reset_all,
+use_container_width=True
+)
+st.image(cv2.cvtColor(result, cv2.COLOR_BGR2RGB), caption="Scored Target", use_container_width=True)
+if rows:
+st.table(rows)
+else:
+st.warning("No holes detected. Try lowering Hole Sensitivity in Detection Settings.")
+with st.expander("🔍 View Hole Detection Mask (Debug)"):
+st.image(debug_mask, caption="White blobs = shapes considered as holes", use_container_width=True)
+<FollowUp>
+Once you paste this into `app.py` on GitHub and click **Commit changes**, let me know if your live Streamlit app boots up cleanly!
+</FollowUp>
