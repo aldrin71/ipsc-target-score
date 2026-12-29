@@ -250,7 +250,7 @@ if ready:
             hit_factor = (net_points / stage_time) if stage_time > 0 else 0.0
             st.metric("Hit Factor", f"{hit_factor:.4f}")
 
-                btn_col1, btn_col2 = st.columns(2)
+        btn_col1, btn_col2 = st.columns(2)
         with btn_col1:
             if not clean_target:
                 st.button(
