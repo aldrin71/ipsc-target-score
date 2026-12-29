@@ -250,28 +250,28 @@ if ready:
             hit_factor = (net_points / stage_time) if stage_time > 0 else 0.0
             st.metric("Hit Factor", f"{hit_factor:.4f}")
 
-        btn_col1, btn_col2 = st.columns(2)
+                btn_col1, btn_col2 = st.columns(2)
         with btn_col1:
             if not clean_target:
                 st.button(
                     "➡️ Next String (Keep Holes)",
-on_click=promote_after_to_before,
-args=(after_bytes,),
-use_container_width=True
-)
-with btn_col2:
-st.button(
-"🔄 Clear & Start Fresh",
-on_click=reset_all,
-use_container_width=True
-)
-st.image(cv2.cvtColor(result, cv2.COLOR_BGR2RGB), caption="Scored Target", use_container_width=True)
-if rows:
-st.table(rows)
-else:
-st.warning("No holes detected. Try lowering Hole Sensitivity in Detection Settings.")
-with st.expander("🔍 View Hole Detection Mask (Debug)"):
-st.image(debug_mask, caption="White blobs = shapes considered as holes", use_container_width=True)
-<FollowUp>
-Once you paste this into `app.py` on GitHub and click **Commit changes**, let me know if your live Streamlit app boots up cleanly!
-</FollowUp>
+                    on_click=promote_after_to_before,
+                    args=(after_bytes,),
+                    use_container_width=True
+                )
+        with btn_col2:
+            st.button(
+                "🔄 Clear & Start Fresh",
+                on_click=reset_all,
+                use_container_width=True
+            )
+
+        st.image(cv2.cvtColor(result, cv2.COLOR_BGR2RGB), caption="Scored Target", use_container_width=True)
+
+        if rows:
+            st.table(rows)
+        else:
+            st.warning("No holes detected. Try lowering Hole Sensitivity in Detection Settings.")
+
+        with st.expander("🔍 View Hole Detection Mask (Debug)"):
+            st.image(debug_mask, caption="White blobs = shapes considered as holes", use_container_width=True)
