@@ -1,3 +1,4 @@
+import io
 import cv2
 import numpy as np
 import streamlit as st
@@ -24,23 +25,54 @@ def promote_after_to_before(after_bytes):
 
 def read_image_bytes(raw_bytes):
     """Convert raw image bytes into an upright OpenCV BGR image."""
-    import io
     img = Image.open(io.BytesIO(raw_bytes))
     img = ImageOps.exif_transpose(img)
     return cv2.cvtColor(np.array(img.convert("RGB")), cv2.COLOR_RGB2BGR)
 
-# Mode switch: 1 photo for clean targets, 2 photos for targets with existing holes
-clean_target = st.toggle("✨ Clean target (1 photo only — no Before photo needed)", value=True)
+def configure_target(is_full_size, calibre_mm, diff_thresh, min_circ):
+    """Update detect.py geometry and thresholds based on target type."""
+    if is_full_size:
+        detect.PX_PER_MM = 2
+        detect.TARGET_W_MM, detect.TARGET_H_MM = 450, 570
+    else:
+        detect.PX_PER_MM = 5
+        detect.TARGET_W_MM, detect.TARGET_H_MM = 150, 190
 
-with st.expander("⚙️ Detection Settings"):
-    diff_thresh = st.slider("Hole Sensitivity (Lower = catches fainter holes)", 15, 70, 35)
-    min_circ = st.slider("Shape Strictness (Lower = catches jagged tears)", 0.10, 0.70, 0.35)
-    calibre = st.number_input("Calibre / Hole Width (mm)", value=float(detect.CALIBRE_MM), step=0.5)
-
+    detect.W = detect.TARGET_W_MM * detect.PX_PER_MM
+    detect.H = detect.TARGET_H_MM * detect.PX_PER_MM
+    detect.CALIBRE_MM = calibre_mm
+    detect.HOLE_RADIUS = calibre_mm * detect.PX_PER_MM / 2
     detect.DIFF_THRESHOLD = diff_thresh
     detect.MIN_CIRCULARITY = min_circ
-    detect.CALIBRE_MM = calibre
-    detect.HOLE_RADIUS = calibre * detect.PX_PER_MM / 2
+
+    # Rebuild A and C zone polygons to match the active W x H dimensions
+    detect.A_ZONE = detect.norm_poly([
+        (0.450, 0.055), (0.550, 0.055),
+        (0.658, 0.345), (0.658, 0.480),
+        (0.550, 0.610), (0.450, 0.610),
+        (0.342, 0.480), (0.342, 0.345)
+    ])
+    detect.C_ZONE = detect.norm_poly([
+        (0.345, 0.015), (0.655, 0.015),
+        (0.818, 0.335), (0.815, 0.585),
+        (0.612, 0.785), (0.388, 0.785),
+        (0.190, 0.585), (0.185, 0.335)
+    ])
+
+# Top toggles for Target Size and Shooting Mode
+col_t1, col_t2 = st.columns(2)
+with col_t1:
+    full_size = st.toggle("📏 Full-Size Cardboard (450×570 mm)", value=False)
+with col_t2:
+    clean_target = st.toggle("✨ Clean Target (1 photo only)", value=True)
+
+with st.expander("⚙️ Detection & Stage Settings"):
+    req_hits = st.number_input("Required Hits on Target (0 = disable auto-miss)", min_value=0, max_value=20, value=2, step=1)
+    diff_thresh = st.slider("Hole Sensitivity (Lower = catches fainter holes)", 15, 70, 35)
+    min_circ = st.slider("Shape Strictness (Lower = catches jagged tears)", 0.10, 0.70, 0.35)
+    calibre = st.number_input("Calibre / Hole Width (mm)", value=9.0, step=0.5)
+
+configure_target(full_size, calibre, diff_thresh, min_circ)
 
 k = st.session_state.upload_key
 before_bytes = None
@@ -157,13 +189,13 @@ if ready:
             cv2.polylines(overlay, [polygon.astype(np.int32)], True, (255, 0, 0), 3)
         result = cv2.addWeighted(overlay, 0.4, result, 0.6, 0)
 
-        total_points = 0
+        raw_points = 0
         breakdown = {"A": 0, "C": 0, "D": 0}
         rows = []
 
         for i, (x, y) in enumerate(holes, 1):
             label, points = detect.score_hole(x, y)
-            total_points += points
+            raw_points += points
             breakdown[label] += 1
             rows.append({"Shot": i, "Zone": label, "Points": points})
 
@@ -172,36 +204,54 @@ if ready:
                 cv2.putText(result, label, (x + 22, y + 8), cv2.FONT_HERSHEY_SIMPLEX,
                             0.9, colour, thickness, cv2.LINE_AA)
 
+        # Automatic Misses + Manual Procedural Penalties (-10 pts each)
+        auto_misses = max(0, req_hits - len(holes)) if req_hits > 0 else 0
+
         st.divider()
+        pen_col1, pen_col2 = st.columns(2)
+        with pen_col1:
+            misses = st.number_input(
+                f"❌ Misses (-10 pts each)",
+                min_value=0,
+                value=auto_misses,
+                step=1,
+                key=f"miss_{k}_{len(holes)}"
+            )
+        with pen_col2:
+            procedurals = st.number_input(
+                "⚠️ Procedurals (-10 pts each)",
+                min_value=0,
+                value=0,
+                step=1,
+                key=f"proc_{k}"
+            )
+
+        penalty_points = (misses + procedurals) * 10
+        net_points = max(0, raw_points - penalty_points)
+
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Total Score", total_points)
+        m1.metric("Net Score", net_points, delta=f"-{penalty_points} pen" if penalty_points > 0 else None, delta_color="inverse")
         m2.metric("Alpha (A)", breakdown["A"])
         m3.metric("Charlie (C)", breakdown["C"])
         m4.metric("Delta (D)", breakdown["D"])
 
-        # Thumb-friendly action buttons right below the score
+        # Hit Factor calculator using Net Score
+        hf_col1, hf_col2 = st.columns([2, 1])
+        with hf_col1:
+            stage_time = st.number_input(
+                "⏱️ Stage Time (seconds)",
+                min_value=0.00,
+                value=0.00,
+                step=0.01,
+                format="%.2f",
+                key=f"time_{k}"
+            )
+        with hf_col2:
+            hit_factor = (net_points / stage_time) if stage_time > 0 else 0.0
+            st.metric("Hit Factor", f"{hit_factor:.4f}")
+
         btn_col1, btn_col2 = st.columns(2)
         with btn_col1:
             if not clean_target:
                 st.button(
                     "➡️ Next String (Keep Holes)",
-                    on_click=promote_after_to_before,
-                    args=(after_bytes,),
-                    use_container_width=True
-                )
-        with btn_col2:
-            st.button(
-                "🔄 Clear & Start Fresh",
-                on_click=reset_all,
-                use_container_width=True
-            )
-
-        st.image(cv2.cvtColor(result, cv2.COLOR_BGR2RGB), caption="Scored Target", use_container_width=True)
-
-        if rows:
-            st.table(rows)
-        else:
-            st.warning("No holes detected. Try lowering Hole Sensitivity in Detection Settings.")
-
-        with st.expander("🔍 View Hole Detection Mask (Debug)"):
-            st.image(debug_mask, caption="White blobs = shapes considered as holes", use_container_width=True)
