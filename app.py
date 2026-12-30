@@ -142,7 +142,7 @@ if ready:
 
             _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
 
-            ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
             debug_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, ink_eraser)
 
             contours, _ = cv2.findContours(debug_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -150,7 +150,7 @@ if ready:
             holes = []
             for c in contours:
                 area = cv2.contourArea(c)
-                if not detect.AREA_RANGE[0] * nominal <= area <= detect.AREA_RANGE[1] * nominal:
+                if not 0.10 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
                     continue
                 if 4 * np.pi * area / cv2.arcLength(c, True) ** 2 < detect.MIN_CIRCULARITY:
                     continue
