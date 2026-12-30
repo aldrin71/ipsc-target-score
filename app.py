@@ -171,9 +171,7 @@ if ready:
                 cx, cy = round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])
                 holes.append((cx, cy))
             holes = sorted(holes, key=lambda p: (p[1], p[0]))
-
-
-
+            ns_holes = detect.find_noshoot_holes(after, M_a)
 
         else:
             before = read_image_bytes(before_bytes)
@@ -206,41 +204,46 @@ if ready:
         breakdown = {"A": 0, "C": 0, "D": 0}
         rows = []
 
-        for i, (x, y) in enumerate(holes, 1):
-            label, points = detect.score_hole(x, y)
-            raw_points += points
-            breakdown[label] += 1
-            rows.append({"Shot": i, "Zone": label, "Points": points})
+             # Draw red circles and 'NS' labels on white No-Shoot hits
+        for j, (nx, ny) in enumerate(ns_holes, 1):
+         rows.append({"Shot": f"NS-{j}", "Zone": "No-Shoot", "Points": -10})
+         cv2.circle(result, (nx, ny), round(detect.HOLE_RADIUS) + 9, (0, 0, 255), 3)
+         for colour, thickness in (((0, 0, 0), 5), ((0, 0, 255), 2)):
+             cv2.putText(result, "NS", (nx + 22, ny + 8), cv2.FONT_HERSHEY_SIMPLEX,
+                         0.9, colour, thickness, cv2.LINE_AA)
 
-            cv2.circle(result, (x, y), round(detect.HOLE_RADIUS) + 9, (0, 255, 0), 3)
-            for colour, thickness in (((0, 0, 0), 5), ((0, 255, 0), 2)):
-                cv2.putText(result, label, (x + 22, y + 8), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.9, colour, thickness, cv2.LINE_AA)
+     # Automatic Misses + No-Shoot Hits + Manual Procedural Penalties (-10 pts each)
+     auto_misses = max(0, req_hits - len(holes)) if req_hits > 0 else 0
 
-        # Automatic Misses + Manual Procedural Penalties (-10 pts each)
-        auto_misses = max(0, req_hits - len(holes)) if req_hits > 0 else 0
+     st.divider()
+     pen_col1, pen_col2, pen_col3 = st.columns(3)
+     with pen_col1:
+         misses = st.number_input(
+             "❌ Misses (-10)",
+             min_value=0,
+             value=auto_misses,
+             step=1,
+             key=f"miss_{k}_{len(holes)}"
+         )
+     with pen_col2:
+         noshoot_hits = st.number_input(
+             "🛑 No-Shoot (-10)",
+             min_value=0,
+             value=len(ns_holes),
+             step=1,
+             key=f"ns_{k}_{len(ns_holes)}"
+         )
+     with pen_col3:
+         procedurals = st.number_input(
+             "⚠️ Proc. (-10)",
+             min_value=0,
+             value=0,
+             step=1,
+             key=f"proc_{k}"
+         )
 
-        st.divider()
-        pen_col1, pen_col2 = st.columns(2)
-        with pen_col1:
-            misses = st.number_input(
-                "❌ Misses (-10 pts each)",
-                min_value=0,
-                value=auto_misses,
-                step=1,
-                key=f"miss_{k}_{len(holes)}"
-            )
-        with pen_col2:
-            procedurals = st.number_input(
-                "⚠️ Procedurals (-10 pts each)",
-                min_value=0,
-                value=0,
-                step=1,
-                key=f"proc_{k}"
-            )
-
-        penalty_points = (misses + procedurals) * 10
-        net_points = max(0, raw_points - penalty_points)
+     penalty_points = (misses + noshoot_hits + procedurals) * 10
+     net_points = max(0, raw_points - penalty_points)
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Net Score", net_points, delta=f"-{penalty_points} pen" if penalty_points > 0 else None, delta_color="inverse")
