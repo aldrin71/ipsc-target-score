@@ -181,24 +181,45 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Use the proven find_outline() to check if the detected target is a white No-Shoot."""
-    found = find_outline(img)
-    if not found:
+    """Find an overlapping white No-Shoot octagon by low saturation & high lightness."""
+    scale = min(1.0, 1600 / max(img.shape[:2]))
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+
+    # Tighter S <= 55 ensures bright orange oak planks NEVER merge into the white target
+    white_mask = cv2.bitwise_and(
+        cv2.inRange(lab[:, :, 0], 135, 255),
+        cv2.inRange(hsv[:, :, 1], 0, 55)
+    )
+    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+
+    contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    expected_ratio = W / H
+    best = None
+
+    for c in contours:
+        area = cv2.contourArea(c)
+        if not (0.08 * w * h < area < 0.85 * w * h):
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        box_ratio = bw / max(bh, 1)
+        if not (expected_ratio * 0.60 <= box_ratio <= expected_ratio * 1.40):
+            continue
+        hull_area = cv2.contourArea(cv2.convexHull(c))
+        if hull_area > 0 and (area / hull_area) > 0.85:
+            if best is None or area > best[0]:
+                best = (area, c)
+
+    if best is None:
         return None
-    contour, poly = found
 
-    mask = np.zeros(img.shape[:2], np.uint8)
-    cv2.fillPoly(mask, [np.round(contour).astype(np.int32)], 255)
-
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    mean_L = cv2.mean(lab[:, :, 0], mask=mask)[0]
-    mean_S = cv2.mean(hsv[:, :, 1], mask=mask)[0]
-
-    # White No-Shoot under warm indoor light has (L - S) around 75..140; brown cardboard is < 25
-    if (mean_L - mean_S) > 55:
-        return contour, poly, mask
-    return None
+    full_mask = np.zeros(img.shape[:2], np.uint8)
+    full_c = (best[1].reshape(-1, 2) / scale).astype(np.int32)
+    cv2.fillPoly(full_mask, [full_c], 255)
+    return full_c.astype(np.float32), None, full_mask
 
 
 def flatten(img, name, manual=False):
@@ -211,21 +232,7 @@ def flatten(img, name, manual=False):
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((23, 23), np.uint8))
 
-        # Locate the brown target's top edge in the exact window where it sits above the white No-Shoot
-        gray_img = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
-        sobel_y = np.abs(cv2.Sobel(gray_img, cv2.CV_32F, 0, 1, ksize=3))
-        w_y0 = max(5, ns_y - int(ns_h * 0.21))
-        w_y1 = max(w_y0 + 10, ns_y - int(ns_h * 0.13))
-        cx0 = ns_x + int(ns_w * 0.40)
-        cx1 = ns_x + int(ns_w * 0.60)
-
-        row_edges = sobel_y[w_y0:w_y1, cx0:cx1].mean(axis=1)
-        if len(row_edges) > 0 and row_edges.max() > 6.0:
-            detected_top_y = float(w_y0 + int(np.argmax(row_edges)))
-        else:
-            detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.135)))
-
-        # Build the exact brown target box using the white No-Shoot's width & height
+        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.28)))
         x0 = float(ns_x)
         x1 = float(ns_x + ns_w)
         y0 = detected_top_y
@@ -235,7 +242,6 @@ def flatten(img, name, manual=False):
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
         M = cv2.getPerspectiveTransform(quad, dst)
 
-        # Mask strictly inside the Classic target octagon (eroded slightly so outer edges never leak)
         mask = np.zeros((H, W), np.uint8)
         outer_oct = norm_poly([
             (0.34, 0.02), (0.66, 0.02), (0.96, 0.36), (0.96, 0.60),
@@ -243,16 +249,13 @@ def flatten(img, name, manual=False):
         ])
         cv2.fillPoly(mask, [np.round(outer_oct).astype(np.int32)], 255)
 
-        # Also exclude everything below the bottom of the exposed brown target (where the floor shows below the No-Shoot)
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
 
-        # Zero out the lower area below the white No-Shoot's top shoulder so bottom floor corners never appear
         ns_top_in_flat = int(round((ns_y - y0) / max(1.0, (y1 - y0)) * H))
         mask[min(H, ns_top_in_flat + int(H * 0.32)):, :] = 0
 
         return M, mask, quad, ns_contour.reshape(-1, 2).astype(np.float32)
-
 
 
     # Normal path (no white No-Shoot present)
