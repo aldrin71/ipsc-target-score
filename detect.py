@@ -239,7 +239,7 @@ def flatten(img, name, manual=False):
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
 
         # Brown cardboard has warm hue (5..28), clear saturation (45..170), and medium lightness (65..185)
-        brown_mask = cv2.inRange(hsv, (5, 45, 55), (28, 175, 195))
+        brown_mask = cv2.inRange(hsv, (8, 30, 75), (26, 95, 195))
         brown_mask[ns_dilated > 0] = 0
 
         # Restrict search to the region around/above the white No-Shoot (ignores distant wood planks)
@@ -250,7 +250,7 @@ def flatten(img, name, manual=False):
         x_max = min(img.shape[1], ns_x + int(ns_w * 1.75))
         roi[y_min:y_max, x_min:x_max] = 255
         brown_mask = cv2.bitwise_and(brown_mask, roi)
-        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
         contours, _ = cv2.findContours(brown_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         valid_contours = [c for c in contours if cv2.contourArea(c) > 0.015 * ns_w * ns_h]
