@@ -162,7 +162,7 @@ if ready:
                 blob_mask = np.zeros_like(debug_mask)
                 cv2.drawContours(blob_mask, [c], -1, 255, -1)
                 _, max_dark, _, _ = cv2.minMaxLoc(darkness, mask=blob_mask)
-                if max_dark < detect.DIFF_THRESHOLD:
+                if max_dark < detect.DIFF_THRESHOLD + 8:
                     continue
 
                 m = cv2.moments(c)
