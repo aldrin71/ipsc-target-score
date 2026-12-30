@@ -181,13 +181,13 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Find an overlapping white No-Shoot octagon using the Blue channel (white reflects blue; wood/cardboard absorb it)."""
+    """Find an overlapping white No-Shoot octagon using relative Blue channel contrast."""
     scale = min(1.0, 1600 / max(img.shape[:2]))
     small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     h, w = small.shape[:2]
 
-    # Blue channel cleanly separates white No-Shoot (B > 130) from brown cardboard & oak wood (B < 105)
     blue = cv2.GaussianBlur(small[:, :, 0], (5, 5), 0)
+    median_blue = float(np.median(blue))
     _, mask = cv2.threshold(blue, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
@@ -204,11 +204,11 @@ def detect_white_noshoot(img):
         if not (expected_ratio * 0.65 <= box_ratio <= expected_ratio * 1.35):
             continue
         hull_area = cv2.contourArea(cv2.convexHull(c))
-        if hull_area > 0 and (area / hull_area) > 0.88:
+        if hull_area > 0 and (area / hull_area) > 0.85:
             c_mask = np.zeros((h, w), np.uint8)
             cv2.drawContours(c_mask, [c], -1, 255, -1)
-            # Confirm it is actually white/neutral (Blue channel mean > 125)
-            if cv2.mean(blue, mask=c_mask)[0] > 125:
+            # White target is at least +30 brighter in the Blue channel than the background median
+            if cv2.mean(blue, mask=c_mask)[0] > median_blue + 30:
                 if best is None or area > best[0]:
                     best = (area, c)
 
@@ -219,7 +219,6 @@ def detect_white_noshoot(img):
     full_c = (best[1].reshape(-1, 2) / scale).astype(np.int32)
     cv2.fillPoly(full_mask, [full_c], 255)
     return full_c.astype(np.float32), None, full_mask
-
 
 def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, reconstructing its bottom if covered by a white No-Shoot."""
