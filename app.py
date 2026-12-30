@@ -155,26 +155,23 @@ if ready:
             holes = []
             for c in contours:
                 area = cv2.contourArea(c)
-                if not 0.08 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
+                if not 0.03 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
                     continue
-                if 4 * np.pi * area / cv2.arcLength(c, True) ** 2 < detect.MIN_CIRCULARITY:
+                perim = cv2.arcLength(c, True)
+                if perim == 0 or (4 * np.pi * area / (perim ** 2)) < min(0.20, detect.MIN_CIRCULARITY):
                     continue
 
                 hull_area = cv2.contourArea(cv2.convexHull(c))
-                if hull_area == 0 or (area / hull_area) < 0.65:
+                if hull_area == 0 or (area / hull_area) < 0.55:
                     continue
 
                 m = cv2.moments(c)
+                if m["m00"] == 0:
+                    continue
                 cx, cy = round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])
-
-                patch = after_flat[max(0, cy - 12):min(detect.H, cy + 13), max(0, cx - 12):min(detect.W, cx + 13)]
-                if patch.size > 0:
-                    patch_S = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:, :, 1].mean()
-                    if patch_S > 135:
-                        continue
-
                 holes.append((cx, cy))
             holes = sorted(holes, key=lambda p: (p[1], p[0]))
+
 
 
 
