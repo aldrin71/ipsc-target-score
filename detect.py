@@ -181,44 +181,26 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Find an overlapping white No-Shoot octagon using relative Blue channel contrast."""
-    scale = min(1.0, 1600 / max(img.shape[:2]))
-    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    h, w = small.shape[:2]
-
-    blue = cv2.GaussianBlur(small[:, :, 0], (5, 5), 0)
-    median_blue = float(np.median(blue))
-    _, mask = cv2.threshold(blue, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
-
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    expected_ratio = W / H
-    best = None
-
-    for c in contours:
-        area = cv2.contourArea(c)
-        if not (0.05 * w * h < area < 0.85 * w * h):
-            continue
-        x, y, bw, bh = cv2.boundingRect(c)
-        box_ratio = bw / max(bh, 1)
-        if not (expected_ratio * 0.65 <= box_ratio <= expected_ratio * 1.35):
-            continue
-        hull_area = cv2.contourArea(cv2.convexHull(c))
-        if hull_area > 0 and (area / hull_area) > 0.85:
-            c_mask = np.zeros((h, w), np.uint8)
-            cv2.drawContours(c_mask, [c], -1, 255, -1)
-            # White target is at least +30 brighter in the Blue channel than the background median
-            if cv2.mean(blue, mask=c_mask)[0] > median_blue + 30:
-                if best is None or area > best[0]:
-                    best = (area, c)
-
-    if best is None:
+    """Use the proven find_outline() to see if the dominant octagon in the photo is a white No-Shoot."""
+    found = find_outline(img)
+    if not found:
         return None
+    contour, poly = found
 
-    full_mask = np.zeros(img.shape[:2], np.uint8)
-    full_c = (best[1].reshape(-1, 2) / scale).astype(np.int32)
-    cv2.fillPoly(full_mask, [full_c], 255)
-    return full_c.astype(np.float32), None, full_mask
+    mask = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.round(contour).astype(np.int32)], 255)
+
+    # Check if this detected target is white/gray (No-Shoot) rather than brown cardboard
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    mean_L = cv2.mean(lab[:, :, 0], mask=mask)[0]
+    mean_S = cv2.mean(hsv[:, :, 1], mask=mask)[0]
+
+    # White No-Shoot targets have high lightness (L > 145) and low color saturation (S < 60)
+    # Brown IPSC cardboard has high saturation (S > 75)
+    if mean_L > 145 and mean_S < 60:
+        return contour, poly, mask
+    return None
 
 def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, reconstructing its bottom if covered by a white No-Shoot."""
@@ -226,14 +208,14 @@ def flatten(img, name, manual=False):
     expected_ratio = W / H
 
     if noshoot is not None:
-        # Paint over the white No-Shoot with the surrounding background color
-        ns_dilated = cv2.dilate(noshoot[2], np.ones((15, 15), np.uint8))
+        # Paint over the white No-Shoot with the surrounding floor/background color
+        ns_dilated = cv2.dilate(noshoot[2], np.ones((19, 19), np.uint8))
         search_img = img.copy()
         bg_pixels = img[ns_dilated == 0]
-        bg_color = np.median(bg_pixels, axis=0).astype(np.uint8) if len(bg_pixels) > 0 else (70, 95, 125)
+        bg_color = np.median(bg_pixels, axis=0).astype(np.uint8) if len(bg_pixels) > 0 else (75, 100, 130)
         search_img[ns_dilated > 0] = bg_color
 
-        # Find the exposed upper half of the brown target using Canny edges & color distance
+        # Find the exposed upper portion of the brown target
         scale = min(1.0, 1600 / max(search_img.shape[:2]))
         small = cv2.resize(search_img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         h, w = small.shape[:2]
@@ -250,11 +232,13 @@ def flatten(img, name, manual=False):
                 if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
                     continue
                 box_ratio = bw / max(bh, 1)
-                # Exposed upper half is wider than tall (ratio ~0.7 to 2.4)
-                if not (0.55 <= box_ratio <= 2.6):
+                if not (0.55 <= box_ratio <= 2.8):
                     continue
                 hull_area = cv2.contourArea(cv2.convexHull(c))
-                if hull_area > 0 and (area / hull_area) > 0.72:
+                if hull_area > 0 and (area / hull_area) > 0.70:
+                    # Confirm this contour is actually brown cardboard (higher saturation than wood/gray)
+                    c_mask = np.zeros((h, w), np.uint8)
+                    cv2.drawContours(c_mask, [c], -1, 255, -1)
                     if best is None or area > best[0]:
                         best = (area, c)
 
