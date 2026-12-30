@@ -181,26 +181,46 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Use the proven find_outline() to see if the dominant octagon in the photo is a white No-Shoot."""
-    found = find_outline(img)
-    if not found:
+    """Find an overlapping white No-Shoot octagon directly by low saturation and high brightness."""
+    scale = min(1.0, 1600 / max(img.shape[:2]))
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+
+    # White No-Shoot target: bright (L >= 140) and low color saturation (S <= 80)
+    # Wood floor and brown cardboard both have saturation S > 90
+    mask = cv2.bitwise_and(
+        cv2.inRange(lab[:, :, 0], 140, 255),
+        cv2.inRange(hsv[:, :, 1], 0, 80)
+    )
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    expected_ratio = W / H
+    best = None
+
+    for c in contours:
+        area = cv2.contourArea(c)
+        if not (0.08 * w * h < area < 0.85 * w * h):
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        box_ratio = bw / max(bh, 1)
+        if not (expected_ratio * 0.65 <= box_ratio <= expected_ratio * 1.35):
+            continue
+        hull_area = cv2.contourArea(cv2.convexHull(c))
+        if hull_area > 0 and (area / hull_area) > 0.85:
+            if best is None or area > best[0]:
+                best = (area, c)
+
+    if best is None:
         return None
-    contour, poly = found
 
-    mask = np.zeros(img.shape[:2], np.uint8)
-    cv2.fillPoly(mask, [np.round(contour).astype(np.int32)], 255)
-
-    # Check if this detected target is white/gray (No-Shoot) rather than brown cardboard
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-    mean_L = cv2.mean(lab[:, :, 0], mask=mask)[0]
-    mean_S = cv2.mean(hsv[:, :, 1], mask=mask)[0]
-
-    # White No-Shoot targets have high lightness (L > 145) and low color saturation (S < 60)
-    # Brown IPSC cardboard has high saturation (S > 75)
-    if mean_L > 145 and mean_S < 60:
-        return contour, poly, mask
-    return None
+    full_mask = np.zeros(img.shape[:2], np.uint8)
+    full_c = (best[1].reshape(-1, 2) / scale).astype(np.int32)
+    cv2.fillPoly(full_mask, [full_c], 255)
+    return full_c.astype(np.float32), None, full_mask
 
 def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, using the white No-Shoot's scale if overlapping."""
