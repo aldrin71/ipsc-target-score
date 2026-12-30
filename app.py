@@ -62,7 +62,7 @@ def configure_target(is_full_size, calibre_mm, diff_thresh, min_circ):
 # Top toggles for Target Size and Shooting Mode
 col_t1, col_t2 = st.columns(2)
 with col_t1:
-    full_size = st.toggle("📏 Full-Size Cardboard (450×570 mm)", value=False)
+    full_size = st.toggle("📏 Full-Size Cardboard (450×570 mm)", value=True)
 with col_t2:
     clean_target = st.toggle("✨ Clean Target (1 photo only)", value=True)
 
