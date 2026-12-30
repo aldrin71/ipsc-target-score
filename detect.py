@@ -181,20 +181,17 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Find an overlapping white No-Shoot octagon by low saturation & high lightness (allows edge contact)."""
+    """Find an overlapping white/pale-gray No-Shoot octagon using relative (Lightness - Saturation)."""
     scale = min(1.0, 1600 / max(img.shape[:2]))
     small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     h, w = small.shape[:2]
 
-    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
-    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
 
-    # White No-Shoot has high Lightness (L > 130) and low Saturation (S < 75)
-    # Brown cardboard and oak wood both have Saturation > 85
-    white_mask = cv2.bitwise_and(
-        cv2.inRange(lab[:, :, 0], 130, 255),
-        cv2.inRange(hsv[:, :, 1], 0, 75)
-    )
+    # White No-Shoot has high Lightness (L) and very low Saturation (S) compared to brown wood & cardboard
+    whiteness = np.clip(lab[:, :, 0] - 1.5 * hsv[:, :, 1] + 128, 0, 255).astype(np.uint8)
+    _, white_mask = cv2.threshold(whiteness, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
     contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -203,14 +200,14 @@ def detect_white_noshoot(img):
 
     for c in contours:
         area = cv2.contourArea(c)
-        if not (0.10 * w * h < area < 0.85 * w * h):
+        if not (0.08 * w * h < area < 0.80 * w * h):
             continue
         x, y, bw, bh = cv2.boundingRect(c)
         box_ratio = bw / max(bh, 1)
-        if not (expected_ratio * 0.60 <= box_ratio <= expected_ratio * 1.40):
+        if not (expected_ratio * 0.65 <= box_ratio <= expected_ratio * 1.35):
             continue
         hull_area = cv2.contourArea(cv2.convexHull(c))
-        if hull_area > 0 and (area / hull_area) > 0.85:
+        if hull_area > 0 and (area / hull_area) > 0.88:
             if best is None or area > best[0]:
                 best = (area, c)
 
@@ -223,8 +220,6 @@ def detect_white_noshoot(img):
     return full_c.astype(np.float32), None, full_mask
 
 
-
-
 def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, reconstructing its full box if covered by a white No-Shoot."""
     noshoot = detect_white_noshoot(img)
@@ -233,53 +228,51 @@ def flatten(img, name, manual=False):
     if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
-        ns_dilated = cv2.dilate(ns_mask, np.ones((25, 25), np.uint8))
+        ns_dilated = cv2.dilate(ns_mask, np.ones((21, 21), np.uint8))
 
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
-        # Sample pixels immediately bordering the upper half of the white No-Shoot (the exposed brown shoulders)
-        ring = cv2.dilate(ns_dilated, np.ones((45, 45), np.uint8))
-        ring[ns_dilated > 0] = 0
-        ring[ns_y + int(ns_h * 0.45):, :] = 0  # Only look around the upper 45%
+        # Sample the brown cardboard directly ABOVE the white No-Shoot's top flat edge
+        s_y0 = max(0, ns_y - max(30, int(ns_h * 0.12)))
+        s_y1 = max(s_y0 + 10, ns_y - 10)
+        s_x0 = ns_x + int(ns_w * 0.25)
+        s_x1 = ns_x + int(ns_w * 0.75)
+        sample_patch = lab[s_y0:s_y1, s_x0:s_x1]
 
-        sample_pixels = lab[ring > 0]
-        if len(sample_pixels) > 50:
-            target_lab = np.median(sample_pixels, axis=0)
+        if sample_patch.size > 0:
+            target_lab = np.median(sample_patch.reshape(-1, 3), axis=0)
             color_dist = np.linalg.norm(lab - target_lab, axis=2)
-            brown_mask = (color_dist < 38).astype(np.uint8) * 255
+            brown_mask = (color_dist < 28).astype(np.uint8) * 255
         else:
             hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-            brown_mask = cv2.inRange(hsv, (5, 30, 50), (30, 150, 210))
+            brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 130, 200))
 
         brown_mask[ns_dilated > 0] = 0
 
-        # Restrict search to the region around/above the white No-Shoot
+        # Look specifically in the upper region above the white target's center
         roi = np.zeros_like(brown_mask)
-        y_min = max(0, ns_y - int(ns_h * 0.60))
-        y_max = min(img.shape[0], ns_y + int(ns_h * 0.60))
-        x_min = max(0, ns_x - int(ns_w * 0.55))
-        x_max = min(img.shape[1], ns_x + int(ns_w * 1.45))
+        y_min = max(0, ns_y - int(ns_h * 0.55))
+        y_max = min(img.shape[0], ns_y + int(ns_h * 0.50))
+        x_min = max(0, ns_x - int(ns_w * 0.35))
+        x_max = min(img.shape[1], ns_x + int(ns_w * 1.35))
         roi[y_min:y_max, x_min:x_max] = 255
         brown_mask = cv2.bitwise_and(brown_mask, roi)
         brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
         contours, _ = cv2.findContours(brown_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        valid_contours = [c for c in contours if cv2.contourArea(c) > 0.008 * ns_w * ns_h]
+        valid_contours = [c for c in contours if cv2.contourArea(c) > 0.01 * ns_w * ns_h]
 
         if valid_contours:
             all_brown = np.vstack(valid_contours)
             bx, by, bw, bh = cv2.boundingRect(all_brown)
-            if (bx + bw) - (ns_x + ns_w) >= ns_x - bx:
-                x1 = float(bx + bw)
-                x0 = x1 - float(ns_w)
-            else:
-                x0 = float(bx)
-                x1 = x0 + float(ns_w)
+            # Use the brown target's actual top edge (by) and actual left/right edges (bx, bx+bw)
+            # and project downward by the exact full target height (bw / expected_ratio)
+            x0 = float(bx)
+            x1 = float(bx + bw)
             y0 = float(by)
-            y1 = y0 + float(ns_h)
+            y1 = y0 + (bw / expected_ratio)
         else:
-            # Safe fallback: align directly to the upper-right of the white No-Shoot so it never errors out
-            x0, y0 = float(ns_x), max(0.0, float(ns_y - int(ns_h * 0.25)))
+            x0, y0 = float(ns_x), max(0.0, float(ns_y - int(ns_h * 0.28)))
             x1, y1 = x0 + float(ns_w), y0 + float(ns_h)
             all_brown = ns_contour
 
