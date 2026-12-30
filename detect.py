@@ -181,33 +181,31 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Find an overlapping white/pale-gray No-Shoot octagon using relative (Lightness - Saturation)."""
+    """Find an overlapping white No-Shoot octagon using Blue channel and low Red-Blue warmth."""
     scale = min(1.0, 1600 / max(img.shape[:2]))
     small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     h, w = small.shape[:2]
 
-    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
-    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
+    b, g, r = cv2.split(small.astype(np.float32))
+    # White/gray No-Shoot has high Blue channel and low (Red - Blue) color cast
+    # Brown cardboard and oak wood always have high (Red - Blue) > 40
+    neutral_white = ((b > 115) & ((r - b) < 35)).astype(np.uint8) * 255
+    neutral_white = cv2.morphologyEx(neutral_white, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
-    # White No-Shoot has high Lightness (L) and very low Saturation (S) compared to brown wood & cardboard
-    whiteness = np.clip(lab[:, :, 0] - 1.5 * hsv[:, :, 1] + 128, 0, 255).astype(np.uint8)
-    _, white_mask = cv2.threshold(whiteness, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
-
-    contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours, _ = cv2.findContours(neutral_white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     expected_ratio = W / H
     best = None
 
     for c in contours:
         area = cv2.contourArea(c)
-        if not (0.08 * w * h < area < 0.80 * w * h):
+        if not (0.08 * w * h < area < 0.85 * w * h):
             continue
         x, y, bw, bh = cv2.boundingRect(c)
         box_ratio = bw / max(bh, 1)
-        if not (expected_ratio * 0.65 <= box_ratio <= expected_ratio * 1.35):
+        if not (expected_ratio * 0.60 <= box_ratio <= expected_ratio * 1.40):
             continue
         hull_area = cv2.contourArea(cv2.convexHull(c))
-        if hull_area > 0 and (area / hull_area) > 0.88:
+        if hull_area > 0 and (area / hull_area) > 0.85:
             if best is None or area > best[0]:
                 best = (area, c)
 
@@ -233,7 +231,7 @@ def flatten(img, name, manual=False):
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
         # Sample the brown cardboard directly ABOVE the white No-Shoot's top flat edge
-        s_y0 = max(0, ns_y - max(30, int(ns_h * 0.12)))
+        s_y0 = max(0, ns_y - max(30, int(ns_h * 0.14)))
         s_y1 = max(s_y0 + 10, ns_y - 10)
         s_x0 = ns_x + int(ns_w * 0.25)
         s_x1 = ns_x + int(ns_w * 0.75)
@@ -265,8 +263,6 @@ def flatten(img, name, manual=False):
         if valid_contours:
             all_brown = np.vstack(valid_contours)
             bx, by, bw, bh = cv2.boundingRect(all_brown)
-            # Use the brown target's actual top edge (by) and actual left/right edges (bx, bx+bw)
-            # and project downward by the exact full target height (bw / expected_ratio)
             x0 = float(bx)
             x1 = float(bx + bw)
             y0 = float(by)
@@ -284,23 +280,6 @@ def flatten(img, name, manual=False):
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
         return M, mask, quad, all_brown.reshape(-1, 2).astype(np.float32)
-
-    # Normal path (no white No-Shoot present)
-    found = find_outline(img)
-    if not found:
-        return None
-    contour, poly = found
-    quad = bounding_quad(contour, poly)
-    if quad is None:
-        return None
-    dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
-    M = cv2.getPerspectiveTransform(quad, dst)
-    mask = np.zeros((H, W), np.uint8)
-    flat = cv2.perspectiveTransform(contour[None], M)[0]
-    cv2.fillPoly(mask, [np.round(flat).astype(np.int32)], 255)
-    return M, mask, quad, contour
-
-
 
     # Normal path (no white No-Shoot present)
     found = find_outline(img)
