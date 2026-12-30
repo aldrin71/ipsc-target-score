@@ -126,16 +126,11 @@ if ready:
             M_a, mask_a = info_a[0], info_a[1]
             after_flat = detect.warp(after, M_a)
 
-            # Fill any masked-out area (like a white No-Shoot) with the median brown cardboard color
-            # so bright white pixels don't skew even_light() across the brown target
-            # Fill any masked-out area (like a white No-Shoot) with the median brown cardboard color
             norm_img = after_flat.copy()
             valid_pixels = norm_img[mask_a > 0]
             if len(valid_pixels) > 0:
                 norm_img[mask_a == 0] = np.median(valid_pixels, axis=0).astype(np.uint8)
 
-            # Local contrast (31x31 neighborhood median minus pixel) finds holes cleanly
-            # even when a large No-Shoot covers half the target
             gray_norm = cv2.cvtColor(norm_img, cv2.COLOR_BGR2GRAY)
             local_bg = cv2.medianBlur(gray_norm, 31)
             darkness = cv2.subtract(local_bg, gray_norm)
@@ -145,7 +140,6 @@ if ready:
             darkness = cv2.bitwise_and(darkness, darkness, mask=valid)
 
             _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
-
 
             ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
             debug_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, ink_eraser)
@@ -192,6 +186,7 @@ if ready:
 
             after_flat = detect.warp(after, M_a)
             holes, debug_mask = detect.find_new_holes(before_flat, after_flat, mask_b, mask_a)
+            ns_holes = []
 
         # Draw scoring zones and green hit circles
         result = after_flat.copy()
@@ -204,46 +199,57 @@ if ready:
         breakdown = {"A": 0, "C": 0, "D": 0}
         rows = []
 
-             # Draw red circles and 'NS' labels on white No-Shoot hits
-    for j, (nx, ny) in enumerate(ns_holes, 1):
-         rows.append({"Shot": f"NS-{j}", "Zone": "No-Shoot", "Points": -10})
-         cv2.circle(result, (nx, ny), round(detect.HOLE_RADIUS) + 9, (0, 0, 255), 3)
-         for colour, thickness in (((0, 0, 0), 5), ((0, 0, 255), 2)):
-             cv2.putText(result, "NS", (nx + 22, ny + 8), cv2.FONT_HERSHEY_SIMPLEX,
-                         0.9, colour, thickness, cv2.LINE_AA)
+        for i, (x, y) in enumerate(holes, 1):
+            label, points = detect.score_hole(x, y)
+            raw_points += points
+            breakdown[label] += 1
+            rows.append({"Shot": i, "Zone": label, "Points": points})
 
-     # Automatic Misses + No-Shoot Hits + Manual Procedural Penalties (-10 pts each)
-     auto_misses = max(0, req_hits - len(holes)) if req_hits > 0 else 0
+            cv2.circle(result, (x, y), round(detect.HOLE_RADIUS) + 9, (0, 255, 0), 3)
+            for colour, thickness in (((0, 0, 0), 5), ((0, 255, 0), 2)):
+                cv2.putText(result, label, (x + 22, y + 8), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.9, colour, thickness, cv2.LINE_AA)
 
-     st.divider()
-     pen_col1, pen_col2, pen_col3 = st.columns(3)
-     with pen_col1:
-         misses = st.number_input(
-             "❌ Misses (-10)",
-             min_value=0,
-             value=auto_misses,
-             step=1,
-             key=f"miss_{k}_{len(holes)}"
-         )
-     with pen_col2:
-         noshoot_hits = st.number_input(
-             "🛑 No-Shoot (-10)",
-             min_value=0,
-             value=len(ns_holes),
-             step=1,
-             key=f"ns_{k}_{len(ns_holes)}"
-         )
-     with pen_col3:
-         procedurals = st.number_input(
-             "⚠️ Proc. (-10)",
-             min_value=0,
-             value=0,
-             step=1,
-             key=f"proc_{k}"
-         )
+        # Draw red circles and 'NS' labels on white No-Shoot hits
+        for j, (nx, ny) in enumerate(ns_holes, 1):
+            rows.append({"Shot": f"NS-{j}", "Zone": "No-Shoot", "Points": -10})
+            cv2.circle(result, (nx, ny), round(detect.HOLE_RADIUS) + 9, (0, 0, 255), 3)
+            for colour, thickness in (((0, 0, 0), 5), ((0, 0, 255), 2)):
+                cv2.putText(result, "NS", (nx + 22, ny + 8), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.9, colour, thickness, cv2.LINE_AA)
 
-     penalty_points = (misses + noshoot_hits + procedurals) * 10
-     net_points = max(0, raw_points - penalty_points)
+        # Automatic Misses + No-Shoot Hits + Manual Procedural Penalties (-10 pts each)
+        auto_misses = max(0, req_hits - len(holes)) if req_hits > 0 else 0
+
+        st.divider()
+        pen_col1, pen_col2, pen_col3 = st.columns(3)
+        with pen_col1:
+            misses = st.number_input(
+                "❌ Misses (-10)",
+                min_value=0,
+                value=auto_misses,
+                step=1,
+                key=f"miss_{k}_{len(holes)}"
+            )
+        with pen_col2:
+            noshoot_hits = st.number_input(
+                "🛑 No-Shoot (-10)",
+                min_value=0,
+                value=len(ns_holes),
+                step=1,
+                key=f"ns_{k}_{len(ns_holes)}"
+            )
+        with pen_col3:
+            procedurals = st.number_input(
+                "⚠️ Proc. (-10)",
+                min_value=0,
+                value=0,
+                step=1,
+                key=f"proc_{k}"
+            )
+
+        penalty_points = (misses + noshoot_hits + procedurals) * 10
+        net_points = max(0, raw_points - penalty_points)
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Net Score", net_points, delta=f"-{penalty_points} pen" if penalty_points > 0 else None, delta_color="inverse")
