@@ -227,27 +227,37 @@ def flatten(img, name, manual=False):
     noshoot = detect_white_noshoot(img)
     expected_ratio = W / H
 
-    if noshoot is not None:
+        if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
+        ns_dilated = cv2.dilate(ns_mask, np.ones((25, 25), np.uint8))
 
-        # Dilate generously (35 px) so no bright white edge pixels leak out
-        ns_dilated = cv2.dilate(ns_mask, np.ones((35, 35), np.uint8))
+        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
-        # Look for brown cardboard pixels specifically ABOVE the white target's center
-        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+        # Sample the brown cardboard strip sitting directly above the white No-Shoot's top edge
+        sample_y0 = max(0, ns_y - max(25, int(ns_h * 0.08)))
+        sample_y1 = max(sample_y0 + 5, ns_y - 6)
+        sample_x0 = ns_x + int(ns_w * 0.25)
+        sample_x1 = ns_x + int(ns_w * 0.75)
+        sample_patch = lab[sample_y0:sample_y1, sample_x0:sample_x1]
 
-        # Brown cardboard has warm hue (5..28), clear saturation (45..170), and medium lightness (65..185)
-        brown_mask = cv2.inRange(hsv, (8, 30, 75), (26, 95, 195))
+        if sample_patch.size > 0:
+            target_lab = np.median(sample_patch.reshape(-1, 3), axis=0)
+            color_dist = np.linalg.norm(lab - target_lab, axis=2)
+            # Keep only pixels matching the exact brown cardboard color (rejects oak wood & white target)
+            brown_mask = (color_dist < 24).astype(np.uint8) * 255
+        else:
+            hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+            brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 130, 200))
+
         brown_mask[ns_dilated > 0] = 0
 
-        # Restrict search to the region around/above the white No-Shoot (ignores distant wood planks)
+        # Restrict search tightly around the white No-Shoot
         roi = np.zeros_like(brown_mask)
-        y_min = max(0, ns_y - int(ns_h * 0.75))
-        y_max = min(img.shape[0], ns_y + int(ns_h * 0.65))
-        x_min = max(0, ns_x - int(ns_w * 0.75))
-        x_max = min(img.shape[1], ns_x + int(ns_w * 1.75))
+        y_min = max(0, ns_y - int(ns_h * 0.65))
+        y_max = min(img.shape[0], ns_y + int(ns_h * 0.45))
+        x_min = max(0, ns_x - int(ns_w * 0.45))
+        x_max = min(img.shape[1], ns_x + int(ns_w * 1.35))
         roi[y_min:y_max, x_min:x_max] = 255
         brown_mask = cv2.bitwise_and(brown_mask, roi)
         brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
@@ -258,18 +268,14 @@ def flatten(img, name, manual=False):
         if not valid_contours:
             return None
 
-        # Combine exposed brown cardboard pieces into one point set
         all_brown = np.vstack(valid_contours)
         bx, by, bw, bh = cv2.boundingRect(all_brown)
 
-        # Both targets are identical full-size Classic targets, so the brown target has size (ns_w x ns_h).
-        # Anchor to whichever side (right or left) extends further past the white No-Shoot:
+        # Anchor to the side where the brown target extends furthest past the white No-Shoot
         if (bx + bw) - (ns_x + ns_w) >= ns_x - bx:
-            # Brown target extends to the right of the No-Shoot (like your photo)
             x1 = float(bx + bw)
             x0 = x1 - float(ns_w)
         else:
-            # Brown target extends to the left of the No-Shoot
             x0 = float(bx)
             x1 = x0 + float(ns_w)
 
@@ -280,7 +286,6 @@ def flatten(img, name, manual=False):
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
         M = cv2.getPerspectiveTransform(quad, dst)
 
-        # Valid scoring mask = full warped target minus the white No-Shoot area
         mask = np.full((H, W), 255, np.uint8)
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
