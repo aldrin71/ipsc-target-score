@@ -206,70 +206,28 @@ def flatten(img, name, manual=False):
     noshoot = detect_white_noshoot(img)
     expected_ratio = W / H
 
-        if noshoot is not None:
+    if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
-        ns_dilated = cv2.dilate(ns_mask, np.ones((19, 19), np.uint8))
+        ns_dilated = cv2.dilate(ns_mask, np.ones((23, 23), np.uint8))
 
-        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
+        # Locate the brown target's top edge in the exact window where it sits above the white No-Shoot
+        gray_img = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        sobel_y = np.abs(cv2.Sobel(gray_img, cv2.CV_32F, 0, 1, ksize=3))
+        w_y0 = max(5, ns_y - int(ns_h * 0.21))
+        w_y1 = max(w_y0 + 10, ns_y - int(ns_h * 0.13))
+        cx0 = ns_x + int(ns_w * 0.40)
+        cx1 = ns_x + int(ns_w * 0.60)
 
-        # Sample the brown cardboard directly ABOVE the white No-Shoot's top flat edge
-        s_y0 = max(0, ns_y - max(25, int(ns_h * 0.12)))
-        s_y1 = max(s_y0 + 10, ns_y - 6)
-        s_x0 = ns_x + int(ns_w * 0.25)
-        s_x1 = ns_x + int(ns_w * 0.75)
-        sample_patch = lab[s_y0:s_y1, s_x0:s_x1]
-
-        if sample_patch.size > 0:
-            target_lab = np.median(sample_patch.reshape(-1, 3), axis=0)
-            color_dist = np.linalg.norm(lab - target_lab, axis=2)
-            brown_mask = (color_dist < 28).astype(np.uint8) * 255
+        row_edges = sobel_y[w_y0:w_y1, cx0:cx1].mean(axis=1)
+        if len(row_edges) > 0 and row_edges.max() > 6.0:
+            detected_top_y = float(w_y0 + int(np.argmax(row_edges)))
         else:
-            hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-            brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 125, 195))
-            color_dist = np.full(img.shape[:2], 50.0, dtype=np.float32)
+            detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.175)))
 
-        # Walk UPWARD from just above the white No-Shoot along the center strip until the brown cardboard ends
-        center_strip = color_dist[:max(1, ns_y - 6), ns_x + int(ns_w * 0.42):ns_x + int(ns_w * 0.58)]
-        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.24)))
-        if center_strip.size > 0:
-            row_dist = np.median(center_strip, axis=1)
-            for y_idx in range(len(row_dist) - 1, -1, -1):
-                if row_dist[y_idx] > 24:
-                    detected_top_y = float(y_idx + 1)
-                    break
-
-        brown_mask[ns_dilated > 0] = 0
-        roi = np.zeros_like(brown_mask)
-        y_min = max(0, int(detected_top_y) - 10)
-        y_max = min(img.shape[0], ns_y + int(ns_h * 0.40))
-        x_min = max(0, ns_x - int(ns_w * 0.10))
-        x_max = min(img.shape[1], ns_x + int(ns_w * 1.10))
-        roi[y_min:y_max, x_min:x_max] = 255
-        brown_mask = cv2.bitwise_and(brown_mask, roi)
-        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
-        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
-
-        touch_zone = cv2.dilate(ns_dilated, np.ones((11, 11), np.uint8))
-        contours, _ = cv2.findContours(brown_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        valid_contours = []
-        for c in contours:
-            if cv2.contourArea(c) > 0.015 * ns_w * ns_h:
-                c_mask = np.zeros_like(brown_mask)
-                cv2.drawContours(c_mask, [c], -1, 255, -1)
-                if cv2.bitwise_and(c_mask, touch_zone).any():
-                    valid_contours.append(c)
-
-        if valid_contours:
-            main_brown = max(valid_contours, key=cv2.contourArea)
-            bx, _, bw, _ = cv2.boundingRect(main_brown)
-            x0 = float(bx)
-            x1 = float(bx + bw)
-        else:
-            main_brown = None
-            x0 = float(ns_x)
-            x1 = x0 + float(ns_w)
-
+        # Build the exact brown target box using the white No-Shoot's width & height
+        x0 = float(ns_x)
+        x1 = float(ns_x + ns_w)
         y0 = detected_top_y
         y1 = y0 + float(ns_h)
 
@@ -277,22 +235,23 @@ def flatten(img, name, manual=False):
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
         M = cv2.getPerspectiveTransform(quad, dst)
 
+        # Mask strictly inside the Classic target octagon (eroded slightly so outer edges never leak)
         mask = np.zeros((H, W), np.uint8)
         outer_oct = norm_poly([
-            (0.33, 0.01), (0.67, 0.01), (0.98, 0.36), (0.98, 0.60),
-            (0.68, 0.99), (0.32, 0.99), (0.02, 0.60), (0.02, 0.36)
+            (0.34, 0.02), (0.66, 0.02), (0.96, 0.36), (0.96, 0.60),
+            (0.67, 0.98), (0.33, 0.98), (0.04, 0.60), (0.04, 0.36)
         ])
         cv2.fillPoly(mask, [np.round(outer_oct).astype(np.int32)], 255)
 
-        if main_brown is not None:
-            brown_poly_mask = np.zeros(img.shape[:2], np.uint8)
-            cv2.drawContours(brown_poly_mask, [main_brown], -1, 255, -1)
-            brown_flat = cv2.warpPerspective(brown_poly_mask, M, (W, H))
-            mask = cv2.bitwise_and(mask, brown_flat)
-
+        # Also exclude everything below the bottom of the exposed brown target (where the floor shows below the No-Shoot)
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
-        return M, mask, quad, (main_brown if main_brown is not None else ns_contour).reshape(-1, 2).astype(np.float32)
+
+        # Zero out the lower area below the white No-Shoot's top shoulder so bottom floor corners never appear
+        ns_top_in_flat = int(round((ns_y - y0) / max(1.0, (y1 - y0)) * H))
+        mask[min(H, ns_top_in_flat + int(H * 0.32)):, :] = 0
+
+        return M, mask, quad, ns_contour.reshape(-1, 2).astype(np.float32)
 
 
 
