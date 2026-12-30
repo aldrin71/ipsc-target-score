@@ -142,7 +142,7 @@ if ready:
 
             _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
 
-            ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
             debug_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, ink_eraser)
 
             contours, _ = cv2.findContours(debug_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
