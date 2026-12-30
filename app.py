@@ -205,7 +205,7 @@ if ready:
         rows = []
 
              # Draw red circles and 'NS' labels on white No-Shoot hits
-        for j, (nx, ny) in enumerate(ns_holes, 1):
+    for j, (nx, ny) in enumerate(ns_holes, 1):
          rows.append({"Shot": f"NS-{j}", "Zone": "No-Shoot", "Points": -10})
          cv2.circle(result, (nx, ny), round(detect.HOLE_RADIUS) + 9, (0, 0, 255), 3)
          for colour, thickness in (((0, 0, 0), 5), ((0, 0, 255), 2)):
