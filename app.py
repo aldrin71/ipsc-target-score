@@ -136,7 +136,7 @@ if ready:
             lit = detect.even_light(norm_img)
             darkness = cv2.subtract(180, lit)
 
-            border_kernel = np.ones((detect.EDGE_MARGIN * 2 + 1,) * 2, np.uint8)
+            border_kernel = np.ones((11, 11), np.uint8)  # 5 px margin instead of 11 px
             valid = cv2.erode(mask_a, border_kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
             darkness = cv2.bitwise_and(darkness, darkness, mask=valid)
 
@@ -162,7 +162,7 @@ if ready:
                 blob_mask = np.zeros_like(debug_mask)
                 cv2.drawContours(blob_mask, [c], -1, 255, -1)
                 _, max_dark, _, _ = cv2.minMaxLoc(darkness, mask=blob_mask)
-                if max_dark < detect.DIFF_THRESHOLD + 15:
+                if max_dark < detect.DIFF_THRESHOLD + 5:
                     continue
 
                 m = cv2.moments(c)
