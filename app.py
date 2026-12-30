@@ -128,19 +128,24 @@ if ready:
 
             # Fill any masked-out area (like a white No-Shoot) with the median brown cardboard color
             # so bright white pixels don't skew even_light() across the brown target
+            # Fill any masked-out area (like a white No-Shoot) with the median brown cardboard color
             norm_img = after_flat.copy()
             valid_pixels = norm_img[mask_a > 0]
             if len(valid_pixels) > 0:
                 norm_img[mask_a == 0] = np.median(valid_pixels, axis=0).astype(np.uint8)
 
-            lit = detect.even_light(norm_img)
-            darkness = cv2.subtract(180, lit)
+            # Local contrast (31x31 neighborhood median minus pixel) finds holes cleanly
+            # even when a large No-Shoot covers half the target
+            gray_norm = cv2.cvtColor(norm_img, cv2.COLOR_BGR2GRAY)
+            local_bg = cv2.medianBlur(gray_norm, 31)
+            darkness = cv2.subtract(local_bg, gray_norm)
 
-            border_kernel = np.ones((5, 5), np.uint8)  # 5 px margin instead of 11 px
+            border_kernel = np.ones((7, 7), np.uint8)
             valid = cv2.erode(mask_a, border_kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
             darkness = cv2.bitwise_and(darkness, darkness, mask=valid)
 
             _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
+
 
             ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
             debug_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, ink_eraser)
