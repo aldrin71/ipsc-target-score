@@ -209,11 +209,12 @@ def flatten(img, name, manual=False):
     if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
-        ns_dilated = cv2.dilate(ns_mask, np.ones((27, 27), np.uint8))
+        # Tight 11px dilation keeps the upper-right C hole exposed!
+        ns_dilated = cv2.dilate(ns_mask, np.ones((11, 11), np.uint8))
 
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
-        # Sample the brown cardboard directly ABOVE the white No-Shoot's top flat edge
+        # Sample the brown cardboard strip directly above the white No-Shoot
         s_y0 = max(0, ns_y - max(25, int(ns_h * 0.12)))
         s_y1 = max(s_y0 + 10, ns_y - 6)
         s_x0 = ns_x + int(ns_w * 0.20)
@@ -223,29 +224,29 @@ def flatten(img, name, manual=False):
         if sample_patch.size > 0:
             target_lab = np.median(sample_patch.reshape(-1, 3), axis=0)
             color_dist = np.linalg.norm(lab - target_lab, axis=2)
-            # Tighter 22 distance rejects the wood planks above the target so y0 snaps onto the top edge
-            brown_mask = (color_dist < 22).astype(np.uint8) * 255
+            brown_mask = (color_dist < 34).astype(np.uint8) * 255
         else:
             hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
             brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 125, 195))
 
         brown_mask[ns_dilated > 0] = 0
 
+        # Restrict search tightly above the white No-Shoot (at most 32% of target height above ns_y)
         roi = np.zeros_like(brown_mask)
-        y_min = max(0, ns_y - int(ns_h * 0.35))
-        y_max = min(img.shape[0], ns_y + int(ns_h * 0.45))
-        x_min = max(0, ns_x - int(ns_w * 0.15))
-        x_max = min(img.shape[1], ns_x + int(ns_w * 1.15))
+        y_min = max(0, ns_y - int(ns_h * 0.32))
+        y_max = min(img.shape[0], ns_y + int(ns_h * 0.40))
+        x_min = max(0, ns_x - int(ns_w * 0.10))
+        x_max = min(img.shape[1], ns_x + int(ns_w * 1.10))
         roi[y_min:y_max, x_min:x_max] = 255
         brown_mask = cv2.bitwise_and(brown_mask, roi)
-        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
         brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
-        touch_zone = cv2.dilate(ns_dilated, np.ones((9, 9), np.uint8))
+        touch_zone = cv2.dilate(ns_dilated, np.ones((11, 11), np.uint8))
         contours, _ = cv2.findContours(brown_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         valid_contours = []
         for c in contours:
-            if cv2.contourArea(c) > 0.02 * ns_w * ns_h:
+            if cv2.contourArea(c) > 0.015 * ns_w * ns_h:
                 c_mask = np.zeros_like(brown_mask)
                 cv2.drawContours(c_mask, [c], -1, 255, -1)
                 if cv2.bitwise_and(c_mask, touch_zone).any():
@@ -260,15 +261,13 @@ def flatten(img, name, manual=False):
             y1 = y0 + float(ns_h)
         else:
             main_brown = None
-            x0, y0 = float(ns_x), max(0.0, float(ns_y - int(ns_h * 0.22)))
+            x0, y0 = float(ns_x), max(0.0, float(ns_y - int(ns_h * 0.26)))
             x1, y1 = x0 + float(ns_w), y0 + float(ns_h)
 
         quad = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32)
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
         M = cv2.getPerspectiveTransform(quad, dst)
 
-        # Intersect the Classic target octagon with the warped brown cardboard mask
-        # so zero wood-floor pixels can ever be checked for holes
         mask = np.zeros((H, W), np.uint8)
         outer_oct = norm_poly([
             (0.33, 0.01), (0.67, 0.01), (0.98, 0.36), (0.98, 0.60),
@@ -285,6 +284,7 @@ def flatten(img, name, manual=False):
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
         return M, mask, quad, (main_brown if main_brown is not None else ns_contour).reshape(-1, 2).astype(np.float32)
+
 
 
     # Normal path (no white No-Shoot present)
