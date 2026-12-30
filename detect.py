@@ -223,7 +223,7 @@ def flatten(img, name, manual=False):
         if len(row_edges) > 0 and row_edges.max() > 6.0:
             detected_top_y = float(w_y0 + int(np.argmax(row_edges)))
         else:
-            detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.175)))
+            detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.135)))
 
         # Build the exact brown target box using the white No-Shoot's width & height
         x0 = float(ns_x)
