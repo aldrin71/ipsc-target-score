@@ -118,7 +118,7 @@ if ready:
     with st.spinner("Detecting target and scoring hits..."):
         after = read_image_bytes(after_bytes)
 
-        if clean_target:
+                if clean_target:
             info_a = detect.flatten(after, "after")
             if info_a is None:
                 st.error("❌ Could not find the target outline. Ensure all edges of the target are visible in the photo.")
@@ -126,7 +126,14 @@ if ready:
             M_a, mask_a = info_a[0], info_a[1]
             after_flat = detect.warp(after, M_a)
 
-            lit = detect.even_light(after_flat)
+            # Fill any masked-out area (like a white No-Shoot) with the median brown cardboard color
+            # so bright white pixels don't skew even_light() across the brown target
+            norm_img = after_flat.copy()
+            valid_pixels = norm_img[mask_a > 0]
+            if len(valid_pixels) > 0:
+                norm_img[mask_a == 0] = np.median(valid_pixels, axis=0).astype(np.uint8)
+
+            lit = detect.even_light(norm_img)
             darkness = cv2.subtract(180, lit)
 
             border_kernel = np.ones((detect.EDGE_MARGIN * 2 + 1,) * 2, np.uint8)
@@ -155,12 +162,13 @@ if ready:
                 blob_mask = np.zeros_like(debug_mask)
                 cv2.drawContours(blob_mask, [c], -1, 255, -1)
                 _, max_dark, _, _ = cv2.minMaxLoc(darkness, mask=blob_mask)
-                if max_dark < detect.DIFF_THRESHOLD + 25:
+                if max_dark < detect.DIFF_THRESHOLD + 15:
                     continue
 
                 m = cv2.moments(c)
                 holes.append((round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])))
             holes = sorted(holes, key=lambda p: (p[1], p[0]))
+
 
         else:
             before = read_image_bytes(before_bytes)
