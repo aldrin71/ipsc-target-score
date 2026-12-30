@@ -181,41 +181,26 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Find an overlapping white No-Shoot octagon using Blue channel and low Red-Blue warmth."""
-    scale = min(1.0, 1600 / max(img.shape[:2]))
-    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    h, w = small.shape[:2]
-
-    b, g, r = cv2.split(small.astype(np.float32))
-    # White/gray No-Shoot has high Blue channel and low (Red - Blue) color cast
-    # Brown cardboard and oak wood always have high (Red - Blue) > 40
-    neutral_white = ((b > 115) & ((r - b) < 35)).astype(np.uint8) * 255
-    neutral_white = cv2.morphologyEx(neutral_white, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
-
-    contours, _ = cv2.findContours(neutral_white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    expected_ratio = W / H
-    best = None
-
-    for c in contours:
-        area = cv2.contourArea(c)
-        if not (0.08 * w * h < area < 0.85 * w * h):
-            continue
-        x, y, bw, bh = cv2.boundingRect(c)
-        box_ratio = bw / max(bh, 1)
-        if not (expected_ratio * 0.60 <= box_ratio <= expected_ratio * 1.40):
-            continue
-        hull_area = cv2.contourArea(cv2.convexHull(c))
-        if hull_area > 0 and (area / hull_area) > 0.85:
-            if best is None or area > best[0]:
-                best = (area, c)
-
-    if best is None:
+    """Use the proven find_outline() to check if the detected target is a white No-Shoot."""
+    found = find_outline(img)
+    if not found:
         return None
+    contour, poly = found
 
-    full_mask = np.zeros(img.shape[:2], np.uint8)
-    full_c = (best[1].reshape(-1, 2) / scale).astype(np.int32)
-    cv2.fillPoly(full_mask, [full_c], 255)
-    return full_c.astype(np.float32), None, full_mask
+    mask = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.round(contour).astype(np.int32)], 255)
+
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    mean_L = cv2.mean(lab[:, :, 0], mask=mask)[0]
+    mean_S = cv2.mean(hsv[:, :, 1], mask=mask)[0]
+
+    # White No-Shoot: high lightness minus low saturation (> 95)
+    # Brown cardboard: medium lightness minus high saturation (< 40)
+    if (mean_L - mean_S) > 95:
+        return contour, poly, mask
+    return None
+
 
 
 def flatten(img, name, manual=False):
