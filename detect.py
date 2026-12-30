@@ -195,12 +195,10 @@ def detect_white_noshoot(img):
     mean_L = cv2.mean(lab[:, :, 0], mask=mask)[0]
     mean_S = cv2.mean(hsv[:, :, 1], mask=mask)[0]
 
-    # White No-Shoot: high lightness minus low saturation (> 95)
-    # Brown cardboard: medium lightness minus high saturation (< 40)
-    if (mean_L - mean_S) > 95:
+    # White No-Shoot under warm indoor light has (L - S) around 75..140; brown cardboard is < 25
+    if (mean_L - mean_S) > 55:
         return contour, poly, mask
     return None
-
 
 
 def flatten(img, name, manual=False):
