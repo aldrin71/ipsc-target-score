@@ -232,7 +232,7 @@ def flatten(img, name, manual=False):
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((23, 23), np.uint8))
 
-        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.28)))
+        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.165)))
         x0 = float(ns_x)
         x1 = float(ns_x + ns_w)
         y0 = detected_top_y
