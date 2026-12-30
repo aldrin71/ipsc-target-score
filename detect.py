@@ -52,7 +52,7 @@ C_ZONE = norm_poly([
 
 
 def candidate_masks(img):
-    """Several ways of separating tan/white cardboard from range backgrounds."""
+    """Several ways of separating brown/tan cardboard from range backgrounds."""
     gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
@@ -60,23 +60,24 @@ def candidate_masks(img):
     border = np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])
     dist = np.linalg.norm(lab - np.median(border, axis=0), axis=2)
 
+    # Brown/tan cardboard has warm yellow-red tone (high LAB 'a' and 'b') and medium saturation
+    brown_score = np.clip((lab[:, :, 1] - 128) * 1.5 + (lab[:, :, 2] - 128) * 1.5 + 128, 0, 255).astype(np.uint8)
     pale_cardboard = np.clip(lab[:, :, 0] - 0.8 * hsv[:, :, 1] + 100, 0, 255).astype(np.uint8)
-    warm_cardboard = np.clip(lab[:, :, 1] + lab[:, :, 2] - 128, 0, 255).astype(np.uint8)
     sat = hsv[:, :, 1].astype(np.uint8)
 
     otsu = cv2.THRESH_BINARY + cv2.THRESH_OTSU
-    for channel in (np.clip(dist, 0, 255).astype(np.uint8), warm_cardboard,
+    for channel in (brown_score, np.clip(dist, 0, 255).astype(np.uint8),
                     pale_cardboard, sat, lab[:, :, 2].astype(np.uint8), gray):
         _, m = cv2.threshold(channel, 0, 255, otsu)
         yield m
         yield cv2.bitwise_not(m)
 
     adapt = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                                  cv2.THRESH_BINARY, 51, 5)
+                                  cv2.THRESH_BINARY, 71, 4)
     yield adapt
     yield cv2.bitwise_not(adapt)
 
-    edges = cv2.Canny(gray, 30, 100)
+    edges = cv2.Canny(gray, 25, 85)
     yield cv2.dilate(edges, np.ones((5, 5), np.uint8))
 
 
