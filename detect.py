@@ -271,8 +271,8 @@ def flatten(img, name, manual=False):
         # Build a clean Classic target octagon mask so edge holes aren't shaved off by noisy contours
         mask = np.zeros((H, W), np.uint8)
         outer_oct = norm_poly([
-            (0.28, 0.0), (0.72, 0.0), (1.0, 0.34), (1.0, 0.62),
-            (0.68, 1.0), (0.32, 1.0), (0.0, 0.62), (0.0, 0.34)
+            (0.33, 0.01), (0.67, 0.01), (0.98, 0.36), (0.98, 0.60),
+            (0.68, 0.99), (0.32, 0.99), (0.02, 0.60), (0.02, 0.36)
         ])
         cv2.fillPoly(mask, [np.round(outer_oct).astype(np.int32)], 255)
 
