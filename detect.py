@@ -206,7 +206,7 @@ def flatten(img, name, manual=False):
     noshoot = detect_white_noshoot(img)
     expected_ratio = W / H
 
-    if noshoot is not None:
+        if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((21, 21), np.uint8))
@@ -214,8 +214,8 @@ def flatten(img, name, manual=False):
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
         # Sample the brown cardboard directly ABOVE the white No-Shoot's top flat edge
-        s_y0 = max(0, ns_y - max(30, int(ns_h * 0.14)))
-        s_y1 = max(s_y0 + 10, ns_y - 10)
+        s_y0 = max(0, ns_y - max(25, int(ns_h * 0.12)))
+        s_y1 = max(s_y0 + 10, ns_y - 8)
         s_x0 = ns_x + int(ns_w * 0.25)
         s_x1 = ns_x + int(ns_w * 0.75)
         sample_patch = lab[s_y0:s_y1, s_x0:s_x1]
@@ -223,46 +223,57 @@ def flatten(img, name, manual=False):
         if sample_patch.size > 0:
             target_lab = np.median(sample_patch.reshape(-1, 3), axis=0)
             color_dist = np.linalg.norm(lab - target_lab, axis=2)
-            brown_mask = (color_dist < 28).astype(np.uint8) * 255
+            # Tighter color match (< 20) prevents oak wood planks from leaking into the brown mask
+            brown_mask = (color_dist < 20).astype(np.uint8) * 255
         else:
             hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-            brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 130, 200))
+            brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 115, 195))
 
         brown_mask[ns_dilated > 0] = 0
 
-        # Look specifically in the upper region above the white target's center
+        # Restrict search strictly to the region directly above/around the white No-Shoot
         roi = np.zeros_like(brown_mask)
-        y_min = max(0, ns_y - int(ns_h * 0.55))
-        y_max = min(img.shape[0], ns_y + int(ns_h * 0.50))
-        x_min = max(0, ns_x - int(ns_w * 0.35))
-        x_max = min(img.shape[1], ns_x + int(ns_w * 1.35))
+        y_min = max(0, ns_y - int(ns_h * 0.45))
+        y_max = min(img.shape[0], ns_y + int(ns_h * 0.45))
+        x_min = max(0, ns_x - int(ns_w * 0.25))
+        x_max = min(img.shape[1], ns_x + int(ns_w * 1.25))
         roi[y_min:y_max, x_min:x_max] = 255
         brown_mask = cv2.bitwise_and(brown_mask, roi)
-        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+        brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
 
         contours, _ = cv2.findContours(brown_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        valid_contours = [c for c in contours if cv2.contourArea(c) > 0.01 * ns_w * ns_h]
+        # Keep only the largest contiguous brown cardboard piece (ignores isolated wood patches)
+        valid_contours = [c for c in contours if cv2.contourArea(c) > 0.03 * ns_w * ns_h]
 
         if valid_contours:
-            all_brown = np.vstack(valid_contours)
-            bx, by, bw, bh = cv2.boundingRect(all_brown)
+            main_brown = max(valid_contours, key=cv2.contourArea)
+            bx, by, bw, bh = cv2.boundingRect(main_brown)
             x0 = float(bx)
             x1 = float(bx + bw)
             y0 = float(by)
-            y1 = y0 + (bw / expected_ratio)
+            y1 = y0 + float(ns_h)
         else:
+            main_brown = ns_contour
             x0, y0 = float(ns_x), max(0.0, float(ns_y - int(ns_h * 0.28)))
             x1, y1 = x0 + float(ns_w), y0 + float(ns_h)
-            all_brown = ns_contour
 
         quad = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32)
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
         M = cv2.getPerspectiveTransform(quad, dst)
 
-        mask = np.full((H, W), 255, np.uint8)
+        # KEY FIX: Mask ONLY the actual brown cardboard polygon (excludes the wood floor completely!)
+        mask = np.zeros((H, W), np.uint8)
+        if valid_contours:
+            # Fill convex hull of the exposed brown cardboard + lower No-Shoot overlap
+            hull = cv2.convexHull(main_brown).reshape(-1, 2).astype(np.float32)
+            flat_hull = cv2.perspectiveTransform(hull[None], M)[0]
+            cv2.fillPoly(mask, [np.round(flat_hull).astype(np.int32)], 255)
+        else:
+            mask[:] = 255
+
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
-        return M, mask, quad, all_brown.reshape(-1, 2).astype(np.float32)
+        return M, mask, quad, main_brown.reshape(-1, 2).astype(np.float32)
 
     # Normal path (no white No-Shoot present)
     found = find_outline(img)
