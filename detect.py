@@ -227,35 +227,37 @@ def flatten(img, name, manual=False):
     noshoot = detect_white_noshoot(img)
     expected_ratio = W / H
 
-        if noshoot is not None:
+            if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((25, 25), np.uint8))
 
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
-        # Sample the brown cardboard strip sitting directly above the white No-Shoot's top edge
-        sample_y0 = max(0, ns_y - max(25, int(ns_h * 0.08)))
-        sample_y1 = max(sample_y0 + 5, ns_y - 6)
-        sample_x0 = ns_x + int(ns_w * 0.25)
-        sample_x1 = ns_x + int(ns_w * 0.75)
-        sample_patch = lab[sample_y0:sample_y1, sample_x0:sample_x1]
+        # Sample the exposed brown shoulders to the left & right of the white target's top third
+        sample_mask = np.zeros(img.shape[:2], np.uint8)
+        s_y0 = max(0, ns_y)
+        s_y1 = min(img.shape[0], ns_y + int(ns_h * 0.30))
+        s_x0 = max(0, ns_x - int(ns_w * 0.25))
+        s_x1 = min(img.shape[1], ns_x + int(ns_w * 1.25))
+        sample_mask[s_y0:s_y1, s_x0:s_x1] = 255
+        sample_mask[ns_dilated > 0] = 0
 
-        if sample_patch.size > 0:
-            target_lab = np.median(sample_patch.reshape(-1, 3), axis=0)
+        sample_pixels = lab[sample_mask > 0]
+        if len(sample_pixels) > 50:
+            target_lab = np.median(sample_pixels, axis=0)
             color_dist = np.linalg.norm(lab - target_lab, axis=2)
-            # Keep only pixels matching the exact brown cardboard color (rejects oak wood & white target)
-            brown_mask = (color_dist < 24).astype(np.uint8) * 255
+            brown_mask = (color_dist < 26).astype(np.uint8) * 255
         else:
             hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
             brown_mask = cv2.inRange(hsv, (5, 35, 55), (28, 130, 200))
 
         brown_mask[ns_dilated > 0] = 0
 
-        # Restrict search tightly around the white No-Shoot
+        # Restrict search to the upper/middle region around the white No-Shoot
         roi = np.zeros_like(brown_mask)
-        y_min = max(0, ns_y - int(ns_h * 0.65))
-        y_max = min(img.shape[0], ns_y + int(ns_h * 0.45))
+        y_min = max(0, ns_y - int(ns_h * 0.50))
+        y_max = min(img.shape[0], ns_y + int(ns_h * 0.55))
         x_min = max(0, ns_x - int(ns_w * 0.45))
         x_max = min(img.shape[1], ns_x + int(ns_w * 1.35))
         roi[y_min:y_max, x_min:x_max] = 255
@@ -263,7 +265,7 @@ def flatten(img, name, manual=False):
         brown_mask = cv2.morphologyEx(brown_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
 
         contours, _ = cv2.findContours(brown_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        valid_contours = [c for c in contours if cv2.contourArea(c) > 0.015 * ns_w * ns_h]
+        valid_contours = [c for c in contours if cv2.contourArea(c) > 0.01 * ns_w * ns_h]
 
         if not valid_contours:
             return None
@@ -271,7 +273,7 @@ def flatten(img, name, manual=False):
         all_brown = np.vstack(valid_contours)
         bx, by, bw, bh = cv2.boundingRect(all_brown)
 
-        # Anchor to the side where the brown target extends furthest past the white No-Shoot
+        # Anchor to whichever side extends furthest past the white No-Shoot
         if (bx + bw) - (ns_x + ns_w) >= ns_x - bx:
             x1 = float(bx + bw)
             x0 = x1 - float(ns_w)
@@ -290,6 +292,8 @@ def flatten(img, name, manual=False):
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
         return M, mask, quad, all_brown.reshape(-1, 2).astype(np.float32)
+
+
 
     # Normal path (no white No-Shoot present)
     found = find_outline(img)
