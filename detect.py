@@ -181,21 +181,83 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 
+def detect_white_noshoot(img):
+    """Find an overlapping white No-Shoot octagon (if present). Returns (contour, poly, mask) or None."""
+    scale = min(1.0, 1600 / max(img.shape[:2]))
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+
+    # White No-Shoot targets are very bright (L > 185) and low saturation (S < 50)
+    white_mask = cv2.inRange(lab, (185, 115, 115), (255, 140, 140))
+    sat_mask = cv2.inRange(hsv[:, :, 1], 0, 50)
+    mask = cv2.bitwise_and(white_mask, sat_mask)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    expected_ratio = W / H
+    for c in contours:
+        area = cv2.contourArea(c)
+        if not (0.04 * w * h < area < 0.85 * w * h):
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        box_ratio = bw / max(bh, 1)
+        if not (expected_ratio * 0.65 <= box_ratio <= expected_ratio * 1.35):
+            continue
+        hull_area = cv2.contourArea(cv2.convexHull(c))
+        if hull_area > 0 and (area / hull_area) > 0.88:
+            length = cv2.arcLength(c, True)
+            for eps in np.linspace(0.005, 0.035, 25):
+                poly = cv2.approxPolyDP(c, eps * length, True)
+                if 6 <= len(poly) <= 10:
+                    full_mask = np.zeros(img.shape[:2], np.uint8)
+                    full_c = (c.reshape(-1, 2) / scale).astype(np.int32)
+                    cv2.fillPoly(full_mask, [full_c], 255)
+                    return full_c.astype(np.float32), (poly.reshape(-1, 2) / scale).astype(np.float32), full_mask
+    return None
+
 def flatten(img, name, manual=False):
-    """Warp the photo to W x H. Returns (homography, outline mask, corners, contour)."""
-    found = find_outline(img)
+    """Warp the brown scoring target to W x H, even if partially covered by a white No-Shoot."""
+    noshoot = detect_white_noshoot(img)
+    search_img = img.copy()
+
+    # If a white No-Shoot is present, paint over it with the surrounding wood/background color
+    # so find_outline ignores the white target and finds the brown cardboard target behind it
+    if noshoot is not None:
+        ns_mask = cv2.dilate(noshoot[2], np.ones((15, 15), np.uint8))
+        border_px = img[ns_mask == 0]
+        bg_color = np.median(border_px, axis=0).astype(np.uint8) if len(border_px) > 0 else (100, 120, 140)
+        search_img[ns_mask > 0] = bg_color
+
+    found = find_outline(search_img)
     if not found:
         return None
     contour, poly = found
     quad = bounding_quad(contour, poly)
+
+    # If bottom edge was covered by the No-Shoot, reconstruct bottom corners from top + left + right
+    if quad is None and noshoot is not None:
+        x, y, bw, bh = cv2.boundingRect(contour.astype(np.int32))
+        est_h = bw / (W / H)
+        quad = np.array([[x, y], [x + bw, y], [x + bw, y + est_h], [x, y + est_h]], np.float32)
+
     if quad is None:
         return None
+
     dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
     M = cv2.getPerspectiveTransform(quad, dst)
     mask = np.zeros((H, W), np.uint8)
     flat = cv2.perspectiveTransform(contour[None], M)[0]
     cv2.fillPoly(mask, [np.round(flat).astype(np.int32)], 255)
+
+    # Exclude the white No-Shoot area from the brown target's valid scoring mask
+    if noshoot is not None:
+        ns_flat = cv2.warpPerspective(noshoot[2], M, (W, H))
+        mask[ns_flat > 0] = 0
+
     return M, mask, quad, contour
+
 
 
 def warp(img, M):
