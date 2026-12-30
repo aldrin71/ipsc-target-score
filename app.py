@@ -140,7 +140,7 @@ if ready:
             valid = cv2.erode(mask_a, border_kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
             darkness = cv2.bitwise_and(darkness, darkness, mask=valid)
 
-            _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
+                       _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
 
             ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
             debug_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, ink_eraser)
@@ -150,25 +150,18 @@ if ready:
             holes = []
             for c in contours:
                 area = cv2.contourArea(c)
-                if not 0.10 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
+                if not 0.08 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
                     continue
                 if 4 * np.pi * area / cv2.arcLength(c, True) ** 2 < detect.MIN_CIRCULARITY:
                     continue
 
                 hull_area = cv2.contourArea(cv2.convexHull(c))
-                if hull_area == 0 or (area / hull_area) < 0.72:
-                    continue
-
-                blob_mask = np.zeros_like(debug_mask)
-                cv2.drawContours(blob_mask, [c], -1, 255, -1)
-                _, max_dark, _, _ = cv2.minMaxLoc(darkness, mask=blob_mask)
-                if max_dark < detect.DIFF_THRESHOLD + 8:
+                if hull_area == 0 or (area / hull_area) < 0.65:
                     continue
 
                 m = cv2.moments(c)
                 cx, cy = round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])
 
-                # Reject holes surrounded by high-saturation orange wood floor (S > 105)
                 patch = after_flat[max(0, cy - 12):min(detect.H, cy + 13), max(0, cx - 12):min(detect.W, cx + 13)]
                 if patch.size > 0:
                     patch_S = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:, :, 1].mean()
@@ -176,9 +169,8 @@ if ready:
                         continue
 
                 holes.append((cx, cy))
-
-
             holes = sorted(holes, key=lambda p: (p[1], p[0]))
+
 
 
         else:
