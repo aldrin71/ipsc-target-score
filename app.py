@@ -172,7 +172,7 @@ if ready:
                 patch = after_flat[max(0, cy - 12):min(detect.H, cy + 13), max(0, cx - 12):min(detect.W, cx + 13)]
                 if patch.size > 0:
                     patch_S = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:, :, 1].mean()
-                    if patch_S > 105:
+                    if patch_S > 135:
                         continue
 
                 holes.append((cx, cy))
