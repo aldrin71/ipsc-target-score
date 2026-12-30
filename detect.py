@@ -181,23 +181,48 @@ def bounding_quad(contour, poly):
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
 def detect_white_noshoot(img):
-    """Use find_outline() first; if the found target is significantly brighter than the background, it's a white No-Shoot."""
-    found = find_outline(img)
-    if not found:
+    """Find an overlapping white No-Shoot octagon by low saturation & high lightness (allows edge contact)."""
+    scale = min(1.0, 1600 / max(img.shape[:2]))
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+
+    # White No-Shoot has high Lightness (L > 130) and low Saturation (S < 75)
+    # Brown cardboard and oak wood both have Saturation > 85
+    white_mask = cv2.bitwise_and(
+        cv2.inRange(lab[:, :, 0], 130, 255),
+        cv2.inRange(hsv[:, :, 1], 0, 75)
+    )
+    white_mask = cv2.morphologyEx(white_mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+
+    contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    expected_ratio = W / H
+    best = None
+
+    for c in contours:
+        area = cv2.contourArea(c)
+        if not (0.10 * w * h < area < 0.85 * w * h):
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        box_ratio = bw / max(bh, 1)
+        if not (expected_ratio * 0.60 <= box_ratio <= expected_ratio * 1.40):
+            continue
+        hull_area = cv2.contourArea(cv2.convexHull(c))
+        if hull_area > 0 and (area / hull_area) > 0.85:
+            if best is None or area > best[0]:
+                best = (area, c)
+
+    if best is None:
         return None
-    contour, poly = found
 
-    mask = np.zeros(img.shape[:2], np.uint8)
-    cv2.fillPoly(mask, [np.round(contour).astype(np.int32)], 255)
+    full_mask = np.zeros(img.shape[:2], np.uint8)
+    full_c = (best[1].reshape(-1, 2) / scale).astype(np.int32)
+    cv2.fillPoly(full_mask, [full_c], 255)
+    return full_c.astype(np.float32), None, full_mask
 
-    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
-    target_L = cv2.mean(lab[:, :, 0], mask=mask)[0]
-    bg_L = cv2.mean(lab[:, :, 0], mask=cv2.bitwise_not(mask))[0]
 
-    # A white No-Shoot target is at least +35 L-units brighter than the surrounding floor/brown target
-    if target_L > bg_L + 35:
-        return contour, poly, mask
-    return None
 
 
 def flatten(img, name, manual=False):
