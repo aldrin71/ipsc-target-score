@@ -118,7 +118,7 @@ if ready:
     with st.spinner("Detecting target and scoring hits..."):
         after = read_image_bytes(after_bytes)
 
-                if clean_target:
+        if clean_target:
             info_a = detect.flatten(after, "after")
             if info_a is None:
                 st.error("❌ Could not find the target outline. Ensure all edges of the target are visible in the photo.")
