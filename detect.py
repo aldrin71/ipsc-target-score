@@ -202,7 +202,7 @@ def detect_white_noshoot(img):
 
     for c in contours:
         area = cv2.contourArea(c)
-        if not (0.08 * w * h < area < 0.85 * w * h):
+        if not (0.08 * w * h < area < 0.96 * w * h):
             continue
         x, y, bw, bh = cv2.boundingRect(c)
         box_ratio = bw / max(bh, 1)
