@@ -5,6 +5,7 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 import detect
+importlib.reload(detect)
 
 st.set_page_config(page_title="IPSC Target Scorer", page_icon="🎯", layout="centered")
 st.title("🎯 IPSC Target Scorer")
