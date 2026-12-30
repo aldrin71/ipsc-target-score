@@ -374,7 +374,6 @@ def find_new_holes(before_flat, after_flat, mask_b, mask_a):
         holes.append((round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])))
     return sorted(holes, key=lambda p: (p[1], p[0])), mask
 
-
 def score_hole(x, y):
     """Line-break rule: a hole touching a zone line gets the higher zone."""
     for label, points, polygon in (("A", 5, A_ZONE), ("C", 3, C_ZONE)):
@@ -382,23 +381,21 @@ def score_hole(x, y):
             return label, points
     return "D", 1
 
+
 def find_noshoot_holes(img, M):
-    """Detect bullet holes inside an overlapping white No-Shoot target and return their warped (x, y) coordinates."""
+    """Detect bullet holes inside an overlapping white No-Shoot target."""
     noshoot = detect_white_noshoot(img)
     if noshoot is None:
         return []
     _, _, ns_mask = noshoot
 
-    # Erode inward by 14 px so the white target's outer edge/shadow never triggers a false hole
     eroded_ns = cv2.erode(ns_mask, np.ones((29, 29), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
     if not eroded_ns.any():
         return []
 
-    # Warp both the photo and the eroded No-Shoot mask into the flattened target space
     flat_img = warp(img, M)
     flat_ns_mask = cv2.warpPerspective(eroded_ns, M, (W, H))
 
-    # Measure local darkness inside the bright white target (31x31 neighborhood median minus pixel)
     gray = cv2.cvtColor(flat_img, cv2.COLOR_BGR2GRAY)
     local_bg = cv2.medianBlur(gray, 31)
     darkness = cv2.subtract(local_bg, gray)
@@ -425,7 +422,4 @@ def find_noshoot_holes(img, M):
         if m["m00"] > 0:
             ns_holes.append((round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])))
 
-    # Official IPSC rule: max 2 scoring penalty hits counted per No-Shoot
     return sorted(ns_holes, key=lambda p: (p[1], p[0]))[:2]
-
-
