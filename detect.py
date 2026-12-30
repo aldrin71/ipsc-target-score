@@ -382,3 +382,50 @@ def score_hole(x, y):
             return label, points
     return "D", 1
 
+def find_noshoot_holes(img, M):
+    """Detect bullet holes inside an overlapping white No-Shoot target and return their warped (x, y) coordinates."""
+    noshoot = detect_white_noshoot(img)
+    if noshoot is None:
+        return []
+    _, _, ns_mask = noshoot
+
+    # Erode inward by 14 px so the white target's outer edge/shadow never triggers a false hole
+    eroded_ns = cv2.erode(ns_mask, np.ones((29, 29), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    if not eroded_ns.any():
+        return []
+
+    # Warp both the photo and the eroded No-Shoot mask into the flattened target space
+    flat_img = warp(img, M)
+    flat_ns_mask = cv2.warpPerspective(eroded_ns, M, (W, H))
+
+    # Measure local darkness inside the bright white target (31x31 neighborhood median minus pixel)
+    gray = cv2.cvtColor(flat_img, cv2.COLOR_BGR2GRAY)
+    local_bg = cv2.medianBlur(gray, 31)
+    darkness = cv2.subtract(local_bg, gray)
+    darkness = cv2.bitwise_and(darkness, darkness, mask=flat_ns_mask)
+
+    _, raw_mask = cv2.threshold(darkness, DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
+    clean_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+    contours, _ = cv2.findContours(clean_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    nominal = np.pi * HOLE_RADIUS ** 2
+    ns_holes = []
+
+    for c in contours:
+        area = cv2.contourArea(c)
+        if not 0.03 * nominal <= area <= AREA_RANGE[1] * nominal:
+            continue
+        perim = cv2.arcLength(c, True)
+        if perim == 0 or (4 * np.pi * area / (perim ** 2)) < min(0.20, MIN_CIRCULARITY):
+            continue
+        hull_area = cv2.contourArea(cv2.convexHull(c))
+        if hull_area == 0 or (area / hull_area) < 0.55:
+            continue
+        m = cv2.moments(c)
+        if m["m00"] > 0:
+            ns_holes.append((round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])))
+
+    # Official IPSC rule: max 2 scoring penalty hits counted per No-Shoot
+    return sorted(ns_holes, key=lambda p: (p[1], p[0]))[:2]
+
+
