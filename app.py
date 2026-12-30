@@ -168,14 +168,15 @@ if ready:
                 m = cv2.moments(c)
                 cx, cy = round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])
 
-                # Verify the surface surrounding the hole is brown/white target cardboard (not dark oak floor)
+                # Reject holes surrounded by high-saturation orange wood floor (S > 105)
                 patch = after_flat[max(0, cy - 12):min(detect.H, cy + 13), max(0, cx - 12):min(detect.W, cx + 13)]
                 if patch.size > 0:
-                    patch_L = cv2.cvtColor(patch, cv2.COLOR_BGR2LAB)[:, :, 0].mean()
-                    if patch_L < 85:  # Dark oak floor is L ~ 55-78; brown cardboard is L ~ 105-145
+                    patch_S = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:, :, 1].mean()
+                    if patch_S > 105:
                         continue
 
                 holes.append((cx, cy))
+
 
             holes = sorted(holes, key=lambda p: (p[1], p[0]))
 
