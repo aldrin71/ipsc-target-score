@@ -13,7 +13,6 @@ def load_upright(path):
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
 
-# ---- Target geometry (overridden dynamically by app.py toggles) ------------
 PX_PER_MM = 2
 TARGET_W_MM, TARGET_H_MM = 450, 570
 CALIBRE_MM = 9.0
@@ -21,7 +20,6 @@ CALIBRE_MM = 9.0
 W, H = TARGET_W_MM * PX_PER_MM, TARGET_H_MM * PX_PER_MM
 HOLE_RADIUS = CALIBRE_MM * PX_PER_MM / 2
 
-# ---- Detection tuning ------------------------------------------------------
 DIFF_THRESHOLD = 35
 MIN_CIRCULARITY = 0.35
 AREA_RANGE = (0.25, 3.5)
@@ -52,21 +50,18 @@ C_ZONE = norm_poly([
 
 
 def candidate_masks(img):
-    """Separate brown/tan cardboard from similar-colored backgrounds using edges, shadow rims, and color."""
+    """Separate brown/tan cardboard from similar-colored backgrounds."""
     gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
 
-    # 1. Border background color distance
     border = np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])
     dist = np.linalg.norm(lab - np.median(border, axis=0), axis=2)
 
-    # 2. Center cardboard color distance (assumes target is roughly near the center of the photo)
     h, w = gray.shape
     center_patch = lab[int(h * 0.35):int(h * 0.65), int(w * 0.35):int(w * 0.65)]
     center_dist = np.linalg.norm(lab - np.median(center_patch.reshape(-1, 3), axis=0), axis=2)
 
-    # 3. Saturation & warmth channels
     pale_cardboard = np.clip(lab[:, :, 0] - 0.8 * hsv[:, :, 1] + 100, 0, 255).astype(np.uint8)
     sat = hsv[:, :, 1].astype(np.uint8)
 
@@ -75,7 +70,6 @@ def candidate_masks(img):
                     np.clip(dist, 0, 255).astype(np.uint8),
                     sat, pale_cardboard, lab[:, :, 1].astype(np.uint8), gray):
         _, m = cv2.threshold(channel, 0, 255, otsu)
-        # Fill interior holes (like square pasters) so the cardboard becomes one solid octagon
         filled = m.copy()
         cnts, _ = cv2.findContours(filled, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(filled, cnts, -1, 255, -1)
@@ -86,7 +80,6 @@ def candidate_masks(img):
         cv2.drawContours(inv, cnts_inv, -1, 255, -1)
         yield inv
 
-    # 4. Physical cardboard thickness drop-shadow rim (Canny edges -> bridge gaps -> fill interior)
     for low, high in ((20, 70), (35, 110)):
         edges = cv2.Canny(gray, low, high)
         closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
@@ -97,7 +90,6 @@ def candidate_masks(img):
             if cv2.contourArea(c) > 0.05 * w * h:
                 cv2.drawContours(rim_fill, [c], -1, 255, -1)
         yield rim_fill
-
 
 
 def find_outline(img):
@@ -180,6 +172,7 @@ def bounding_quad(contour, poly):
     return np.array([cross("top", "left"), cross("top", "right"),
                      cross("bottom", "right"), cross("bottom", "left")], np.float32)
 
+
 def detect_white_noshoot(img):
     """Find an overlapping white No-Shoot octagon by low saturation & high lightness."""
     scale = min(1.0, 1600 / max(img.shape[:2]))
@@ -189,7 +182,6 @@ def detect_white_noshoot(img):
     lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
 
-    # Tighter S <= 55 ensures bright orange oak planks NEVER merge into the white target
     white_mask = cv2.bitwise_and(
         cv2.inRange(lab[:, :, 0], 135, 255),
         cv2.inRange(hsv[:, :, 1], 0, 55)
@@ -225,16 +217,15 @@ def detect_white_noshoot(img):
 def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, reconstructing its full box if covered by a white No-Shoot."""
     noshoot = detect_white_noshoot(img)
-    expected_ratio = W / H
 
     if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
-        ns_dilated = cv2.dilate(ns_mask, np.ones((9, 9), np.uint8))
+        ns_dilated = cv2.dilate(ns_mask, np.ones((7, 7), np.uint8))
 
         detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.29)))
-        x0 = float(ns_x + int(ns_w * 0.06)))
-        x1 = float(ns_x + ns_w + int(ns_w * 0.06)
+        x0 = float(ns_x + int(ns_w * 0.06))
+        x1 = float(ns_x + ns_w + int(ns_w * 0.06))
         y0 = detected_top_y
         y1 = y0 + float(ns_h)
 
@@ -257,8 +248,6 @@ def flatten(img, name, manual=False):
 
         return M, mask, quad, ns_contour.reshape(-1, 2).astype(np.float32)
 
-
-    # Normal path (no white No-Shoot present)
     found = find_outline(img)
     if not found:
         return None
@@ -373,6 +362,7 @@ def find_new_holes(before_flat, after_flat, mask_b, mask_a):
         m = cv2.moments(c)
         holes.append((round(m["m10"] / m["m00"]), round(m["m01"] / m["m00"])))
     return sorted(holes, key=lambda p: (p[1], p[0])), mask
+
 
 def score_hole(x, y):
     """Line-break rule: a hole touching a zone line gets the higher zone."""
