@@ -52,33 +52,52 @@ C_ZONE = norm_poly([
 
 
 def candidate_masks(img):
-    """Several ways of separating brown/tan cardboard from range backgrounds."""
+    """Separate brown/tan cardboard from similar-colored backgrounds using edges, shadow rims, and color."""
     gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
 
+    # 1. Border background color distance
     border = np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])
     dist = np.linalg.norm(lab - np.median(border, axis=0), axis=2)
 
-    # Brown/tan cardboard has warm yellow-red tone (high LAB 'a' and 'b') and medium saturation
-    brown_score = np.clip((lab[:, :, 1] - 128) * 1.5 + (lab[:, :, 2] - 128) * 1.5 + 128, 0, 255).astype(np.uint8)
+    # 2. Center cardboard color distance (assumes target is roughly near the center of the photo)
+    h, w = gray.shape
+    center_patch = lab[int(h * 0.35):int(h * 0.65), int(w * 0.35):int(w * 0.65)]
+    center_dist = np.linalg.norm(lab - np.median(center_patch.reshape(-1, 3), axis=0), axis=2)
+
+    # 3. Saturation & warmth channels
     pale_cardboard = np.clip(lab[:, :, 0] - 0.8 * hsv[:, :, 1] + 100, 0, 255).astype(np.uint8)
     sat = hsv[:, :, 1].astype(np.uint8)
 
     otsu = cv2.THRESH_BINARY + cv2.THRESH_OTSU
-    for channel in (brown_score, np.clip(dist, 0, 255).astype(np.uint8),
-                    pale_cardboard, sat, lab[:, :, 2].astype(np.uint8), gray):
+    for channel in (np.clip(center_dist, 0, 255).astype(np.uint8),
+                    np.clip(dist, 0, 255).astype(np.uint8),
+                    sat, pale_cardboard, lab[:, :, 1].astype(np.uint8), gray):
         _, m = cv2.threshold(channel, 0, 255, otsu)
-        yield m
-        yield cv2.bitwise_not(m)
+        # Fill interior holes (like square pasters) so the cardboard becomes one solid octagon
+        filled = m.copy()
+        cnts, _ = cv2.findContours(filled, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(filled, cnts, -1, 255, -1)
+        yield filled
 
-    adapt = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                                  cv2.THRESH_BINARY, 71, 4)
-    yield adapt
-    yield cv2.bitwise_not(adapt)
+        inv = cv2.bitwise_not(m)
+        cnts_inv, _ = cv2.findContours(inv, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(inv, cnts_inv, -1, 255, -1)
+        yield inv
 
-    edges = cv2.Canny(gray, 25, 85)
-    yield cv2.dilate(edges, np.ones((5, 5), np.uint8))
+    # 4. Physical cardboard thickness drop-shadow rim (Canny edges -> bridge gaps -> fill interior)
+    for low, high in ((20, 70), (35, 110)):
+        edges = cv2.Canny(gray, low, high)
+        closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+        closed = cv2.dilate(closed, np.ones((3, 3), np.uint8))
+        cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        rim_fill = np.zeros_like(gray)
+        for c in cnts:
+            if cv2.contourArea(c) > 0.05 * w * h:
+                cv2.drawContours(rim_fill, [c], -1, 255, -1)
+        yield rim_fill
+
 
 
 def find_outline(img):
