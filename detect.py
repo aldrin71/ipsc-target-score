@@ -252,17 +252,36 @@ def flatten(img, name, manual=False):
                 if cv2.bitwise_and(c_mask, touch_zone).any():
                     valid_contours.append(c)
 
+                # Find the crisp horizontal top edge of the brown target directly above the white No-Shoot
+        gray_img = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        sobel_y = np.abs(cv2.Sobel(gray_img, cv2.CV_32F, 0, 1, ksize=3))
+        search_y0 = max(5, ns_y - int(ns_h * 0.30))
+        search_y1 = max(search_y0 + 10, ns_y - 15)
+        center_x0 = ns_x + int(ns_w * 0.38)
+        center_x1 = ns_x + int(ns_w * 0.62)
+
+        row_strength = sobel_y[search_y0:search_y1, center_x0:center_x1].mean(axis=1)
+        if len(row_strength) > 0 and row_strength.max() > 8.0:
+            detected_top_y = float(search_y0 + int(np.argmax(row_strength)))
+        elif valid_contours:
+            _, by, _, _ = cv2.boundingRect(max(valid_contours, key=cv2.contourArea))
+            detected_top_y = float(by)
+        else:
+            detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.22)))
+
         if valid_contours:
             main_brown = max(valid_contours, key=cv2.contourArea)
-            bx, by, bw, bh = cv2.boundingRect(main_brown)
+            bx, _, bw, _ = cv2.boundingRect(main_brown)
             x0 = float(bx)
             x1 = float(bx + bw)
-            y0 = float(by)
-            y1 = y0 + float(ns_h)
         else:
             main_brown = None
-            x0, y0 = float(ns_x), max(0.0, float(ns_y - int(ns_h * 0.26)))
-            x1, y1 = x0 + float(ns_w), y0 + float(ns_h)
+            x0 = float(ns_x)
+            x1 = x0 + float(ns_w)
+
+        y0 = detected_top_y
+        y1 = y0 + float(ns_h)
+
 
         quad = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32)
         dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], np.float32)
