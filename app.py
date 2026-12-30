@@ -140,7 +140,7 @@ if ready:
             valid = cv2.erode(mask_a, border_kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
             darkness = cv2.bitwise_and(darkness, darkness, mask=valid)
 
-                       _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
+            _, raw_mask = cv2.threshold(darkness, detect.DIFF_THRESHOLD, 255, cv2.THRESH_BINARY)
 
             ink_eraser = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
             debug_mask = cv2.morphologyEx(raw_mask, cv2.MORPH_OPEN, ink_eraser)
