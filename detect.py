@@ -69,7 +69,7 @@ def load(name):
 
 # ---- Target outline --------------------------------------------------------
 def candidate_masks(img):
-    """Several ways of separating cardboard from background."""
+    """Several ways of separating tan cardboard from dirt, grass, wood, or indoor walls."""
     gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
     lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
@@ -77,19 +77,27 @@ def candidate_masks(img):
     border = np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])
     dist = np.linalg.norm(lab - np.median(border, axis=0), axis=2)
 
-    # Pale cardboard vs warm wood/background: high Lightness, low Saturation
+    # Works for both white printed targets and tan/brown range cardboard
     pale_cardboard = np.clip(lab[:, :, 0] - 0.8 * hsv[:, :, 1] + 100, 0, 255).astype(np.uint8)
+    warm_cardboard = np.clip(lab[:, :, 1] + lab[:, :, 2] - 128, 0, 255).astype(np.uint8)
     sat = hsv[:, :, 1].astype(np.uint8)
 
     otsu = cv2.THRESH_BINARY + cv2.THRESH_OTSU
-    for channel in (pale_cardboard, np.clip(dist, 0, 255).astype(np.uint8),
-                    sat, lab[:, :, 2].astype(np.uint8), gray):
+    for channel in (np.clip(dist, 0, 255).astype(np.uint8), warm_cardboard,
+                    pale_cardboard, sat, lab[:, :, 2].astype(np.uint8), gray):
         _, m = cv2.threshold(channel, 0, 255, otsu)
         yield m
         yield cv2.bitwise_not(m)
 
-    edges = cv2.Canny(gray, 40, 120)
-    yield cv2.dilate(edges, np.ones((3, 3), np.uint8))
+    # Adaptive threshold handles harsh sunlight & shadows across outdoor berms
+    adapt = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                  cv2.THRESH_BINARY, 51, 5)
+    yield adapt
+    yield cv2.bitwise_not(adapt)
+
+    edges = cv2.Canny(gray, 30, 100)
+    yield cv2.dilate(edges, np.ones((5, 5), np.uint8))
+
 
 def find_outline(img):
     """Return the best target-proportioned contour and its vertices, or None."""
@@ -97,15 +105,14 @@ def find_outline(img):
     small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     h, w = small.shape[:2]
     best = None
-    expected_ratio = W / H  # 0.60
+    expected_ratio = W / H
 
     for mask in candidate_masks(small):
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
         contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
         for c in contours:
             area = cv2.contourArea(c)
-            # Lowered to 0.015 (1.5% of frame) so smaller/distant targets are detected
-            if not (0.015 * w * h < area < 0.90 * w * h):
+            if not (0.015 * w * h < area < 0.92 * w * h):
                 continue
 
             x, y, bw, bh = cv2.boundingRect(c)
@@ -113,21 +120,22 @@ def find_outline(img):
                 continue
 
             box_ratio = bw / max(bh, 1)
-            if not (expected_ratio * 0.60 <= box_ratio <= expected_ratio * 1.40):
+            # Wider ratio tolerance (0.50 to 1.45) handles both Classic (0.79) and Metric (0.60)
+            if not (expected_ratio * 0.50 <= box_ratio <= expected_ratio * 1.45):
                 continue
 
             hull_area = cv2.contourArea(cv2.convexHull(c))
-            if hull_area == 0 or (area / hull_area) < 0.92:
+            # Lowered to 0.75 so wooden target stands/sticks at the bottom don't reject the target
+            if hull_area == 0 or (area / hull_area) < 0.75:
                 continue
 
             length = cv2.arcLength(c, True)
-            for eps in np.linspace(0.005, 0.035, 25):
+            for eps in np.linspace(0.005, 0.04, 28):
                 poly = cv2.approxPolyDP(c, eps * length, True)
-                if 6 <= len(poly) <= 10 and cv2.contourArea(poly) > 0.94 * area:
+                if 6 <= len(poly) <= 14 and cv2.contourArea(poly) > 0.88 * area:
                     ratio_err = abs(box_ratio - expected_ratio)
-                    # Prefer clean 8-sided octagons and accurate aspect ratios
                     octagon_bonus = 1.2 if len(poly) == 8 else 1.0
-                    score = area * (1.0 - ratio_err) * octagon_bonus
+                    score = area * (1.0 - 0.5 * ratio_err) * octagon_bonus
                     if best is None or score > best[0]:
                         best = (score, c, poly)
                     break
@@ -136,6 +144,8 @@ def find_outline(img):
         return None
     return (best[1].reshape(-1, 2) / scale).astype(np.float32), \
            (best[2].reshape(-1, 2) / scale).astype(np.float32)
+
+
 
 
 
