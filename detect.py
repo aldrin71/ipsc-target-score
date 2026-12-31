@@ -218,14 +218,14 @@ def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, reconstructing its full box if covered by a white No-Shoot."""
     noshoot = detect_white_noshoot(img)
 
-    if noshoot is not None:
+if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((7, 7), np.uint8))
 
-        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.29)))
-        x0 = float(ns_x + int(ns_w * 0.06))
-        x1 = float(ns_x + ns_w + int(ns_w * 0.06))
+        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.26)))
+        x0 = float(ns_x + int(ns_w * 0.10))
+        x1 = float(ns_x + ns_w + int(ns_w * 0.10))
         y0 = detected_top_y
         y1 = y0 + float(ns_h)
 
@@ -235,10 +235,11 @@ def flatten(img, name, manual=False):
 
         mask = np.zeros((H, W), np.uint8)
         outer_oct = norm_poly([
-            (0.28, 0.0), (0.72, 0.0), (1.0, 0.34), (1.0, 0.62),
-            (0.68, 1.0), (0.32, 1.0), (0.0, 0.62), (0.0, 0.34)
+            (0.33, 0.01), (0.67, 0.01), (0.98, 0.36), (0.98, 0.60),
+            (0.68, 0.99), (0.32, 0.99), (0.02, 0.60), (0.02, 0.36)
         ])
         cv2.fillPoly(mask, [np.round(outer_oct).astype(np.int32)], 255)
+
 
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
