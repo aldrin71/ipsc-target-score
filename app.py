@@ -135,7 +135,7 @@ if ready:
             local_bg = cv2.medianBlur(gray_norm, 31)
             darkness = cv2.subtract(local_bg, gray_norm)
 
-            border_kernel = np.ones((7, 7), np.uint8)
+            border_kernel = np.ones((21, 21), np.uint8)
             valid = cv2.erode(mask_a, border_kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
             darkness = cv2.bitwise_and(darkness, darkness, mask=valid)
 
@@ -149,10 +149,10 @@ if ready:
             holes = []
             for c in contours:
                 area = cv2.contourArea(c)
-                if not 0.03 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
+                if not 0.04 * nominal <= area <= detect.AREA_RANGE[1] * nominal:
                     continue
                 perim = cv2.arcLength(c, True)
-                if perim == 0 or (4 * np.pi * area / (perim ** 2)) < min(0.20, detect.MIN_CIRCULARITY):
+                if perim == 0 or (4 * np.pi * area / (perim ** 2)) < min(0.28, detect.MIN_CIRCULARITY):
                     continue
 
                 hull_area = cv2.contourArea(cv2.convexHull(c))
