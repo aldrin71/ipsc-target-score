@@ -213,12 +213,11 @@ def detect_white_noshoot(img):
     cv2.fillPoly(full_mask, [full_c], 255)
     return full_c.astype(np.float32), None, full_mask
 
-
 def flatten(img, name, manual=False):
     """Warp the brown scoring target to W x H, reconstructing its full box if covered by a white No-Shoot."""
     noshoot = detect_white_noshoot(img)
 
-if noshoot is not None:
+    if noshoot is not None:
         ns_contour, _, ns_mask = noshoot
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((7, 7), np.uint8))
@@ -239,7 +238,6 @@ if noshoot is not None:
             (0.68, 0.99), (0.32, 0.99), (0.02, 0.60), (0.02, 0.36)
         ])
         cv2.fillPoly(mask, [np.round(outer_oct).astype(np.int32)], 255)
-
 
         ns_flat = cv2.warpPerspective(ns_dilated, M, (W, H))
         mask[ns_flat > 0] = 0
