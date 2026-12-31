@@ -223,8 +223,8 @@ def flatten(img, name, manual=False):
         ns_dilated = cv2.dilate(ns_mask, np.ones((7, 7), np.uint8))
 
         detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.27)))
-        x0 = float(ns_x + int(ns_w * 0.06))
-        x1 = float(ns_x + ns_w + int(ns_w * 0.06))
+        x0 = float(ns_x + int(ns_w * 0.025))
+        x1 = float(ns_x + ns_w + int(ns_w * 0.025))
         y0 = detected_top_y
         y1 = y0 + float(ns_h)
 
