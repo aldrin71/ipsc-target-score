@@ -222,9 +222,9 @@ def flatten(img, name, manual=False):
         ns_x, ns_y, ns_w, ns_h = cv2.boundingRect(ns_contour.astype(np.int32))
         ns_dilated = cv2.dilate(ns_mask, np.ones((7, 7), np.uint8))
 
-        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.26)))
-        x0 = float(ns_x + int(ns_w * 0.10))
-        x1 = float(ns_x + ns_w + int(ns_w * 0.10))
+        detected_top_y = max(0.0, float(ns_y - int(ns_h * 0.27)))
+        x0 = float(ns_x + int(ns_w * 0.06))
+        x1 = float(ns_x + ns_w + int(ns_w * 0.06))
         y0 = detected_top_y
         y1 = y0 + float(ns_h)
 
@@ -234,8 +234,8 @@ def flatten(img, name, manual=False):
 
         mask = np.zeros((H, W), np.uint8)
         outer_oct = norm_poly([
-            (0.33, 0.01), (0.67, 0.01), (0.98, 0.36), (0.98, 0.60),
-            (0.68, 0.99), (0.32, 0.99), (0.02, 0.60), (0.02, 0.36)
+            (0.36, 0.04), (0.64, 0.04), (0.92, 0.38), (0.92, 0.58),
+            (0.65, 0.96), (0.35, 0.96), (0.08, 0.58), (0.08, 0.38)
         ])
         cv2.fillPoly(mask, [np.round(outer_oct).astype(np.int32)], 255)
 
